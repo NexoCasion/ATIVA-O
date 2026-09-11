@@ -23,9 +23,9 @@ from ..schemas import (
 from ..security import iso_now
 from .audit_service import list_audit_logs, log_event
 from .people_service import ensure_person
+from .settings_service import get_daily_activation_limit
 
 ALLOWED_STATUSES = ("Pendente", "Em andamento", "Finalizado", "Cancelado")
-DAILY_ACTIVATION_LIMIT = 8
 SAME_DAY_CUTOFF = time(10, 30)
 DEFAULT_ACTIVATION_TIME = time(17, 0)
 
@@ -95,6 +95,7 @@ def calculate_activation_schedule(
     requested_date = order_date or today
     candidate_date = requested_date
     reasons: list[str] = []
+    daily_limit = get_daily_activation_limit(cursor)
 
     if candidate_date < today:
         candidate_date = today
@@ -112,15 +113,17 @@ def calculate_activation_schedule(
         cursor,
         candidate_date,
         exclude_activation_id=exclude_activation_id,
-    ) >= DAILY_ACTIVATION_LIMIT:
+    ) >= daily_limit:
         candidate_date = next_business_day(candidate_date)
-        if "limite diario de 8 ativacoes atingido" not in reasons:
-            reasons.append("limite diario de 8 ativacoes atingido")
+        daily_limit_reason = f"limite diario de {daily_limit} ativacoes atingido"
+        if daily_limit_reason not in reasons:
+            reasons.append(daily_limit_reason)
 
     return SchedulePreviewResponse(
         activation_date=candidate_date,
         activation_time=DEFAULT_ACTIVATION_TIME,
         scheduling_message=build_scheduling_message(candidate_date, reasons, today=today),
+        daily_activation_limit=daily_limit,
     )
 
 

@@ -1,12 +1,36 @@
 from __future__ import annotations
 
-from fastapi import HTTPException
+import sqlite3
 
 from ..auth import CurrentUser
 from ..database import db_cursor
 from ..schemas import SettingsResponse, SettingsUpdate
 from ..security import iso_now
 from .audit_service import log_event
+
+DEFAULT_DAILY_ACTIVATION_LIMIT = 8
+
+
+def safe_int(value: str | int | None, default: int) -> int:
+    try:
+        parsed = int(value) if value is not None else default
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
+def get_daily_activation_limit(cursor: sqlite3.Cursor | None = None) -> int:
+    if cursor is not None:
+        row = cursor.execute(
+            "SELECT value FROM system_settings WHERE key = 'daily_activation_limit'",
+        ).fetchone()
+        return safe_int(row["value"] if row else None, DEFAULT_DAILY_ACTIVATION_LIMIT)
+
+    with db_cursor() as settings_cursor:
+        row = settings_cursor.execute(
+            "SELECT value FROM system_settings WHERE key = 'daily_activation_limit'",
+        ).fetchone()
+    return safe_int(row["value"] if row else None, DEFAULT_DAILY_ACTIVATION_LIMIT)
 
 
 def get_settings() -> SettingsResponse:
@@ -16,12 +40,13 @@ def get_settings() -> SettingsResponse:
     return SettingsResponse(
         public_url=data.get("public_url", ""),
         company_name=data.get("company_name", "Oficina de Motos"),
-        auto_refresh_seconds=int(data.get("auto_refresh_seconds", "15")),
+        auto_refresh_seconds=safe_int(data.get("auto_refresh_seconds"), 15),
+        daily_activation_limit=safe_int(data.get("daily_activation_limit"), DEFAULT_DAILY_ACTIVATION_LIMIT),
     )
 
 
 def update_settings(payload: SettingsUpdate, current_user: CurrentUser) -> SettingsResponse:
-    settings = payload.model_dump()
+    settings = payload.model_dump(exclude_none=True)
     now = iso_now()
     with db_cursor(commit=True) as cursor:
         old_settings = get_settings().model_dump()

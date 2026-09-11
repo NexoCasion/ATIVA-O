@@ -238,6 +238,7 @@ class SchedulePreviewResponse(BaseModel):
     activation_date: date
     activation_time: time
     scheduling_message: str
+    daily_activation_limit: int
 
 
 class ActivationResponse(BaseModel):
@@ -296,12 +297,14 @@ class SettingsResponse(BaseModel):
     public_url: str
     company_name: str
     auto_refresh_seconds: int
+    daily_activation_limit: int
 
 
 class SettingsUpdate(BaseTextModel):
     public_url: str = Field(..., min_length=1, max_length=250)
     company_name: str = Field(..., min_length=1, max_length=160)
     auto_refresh_seconds: int = Field(..., ge=5, le=300)
+    daily_activation_limit: int | None = Field(default=None, ge=1, le=100)
 
     @field_validator("public_url", "company_name", mode="before")
     @classmethod

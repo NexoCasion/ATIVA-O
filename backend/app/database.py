@@ -96,6 +96,7 @@ def _seed_default_settings(connection: sqlite3.Connection) -> None:
         "public_url": DEFAULT_PUBLIC_URL,
         "company_name": "Oficina de Motos",
         "auto_refresh_seconds": "15",
+        "daily_activation_limit": "8",
     }
     for key, value in settings.items():
         existing = connection.execute(

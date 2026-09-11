@@ -1,6 +1,7 @@
 const API_BASE = "/api";
 const STATUS_ORDER = ["Pendente", "Em andamento", "Finalizado", "Cancelado"];
 const DEFAULT_AUTO_REFRESH_SECONDS = 15;
+const DEFAULT_DAILY_ACTIVATION_LIMIT = 8;
 const FULL_PAGE_RESET_MS = 3 * 60 * 1000;
 const CHASSIS_PATTERN = /^[A-Z]{2}\d{6}$/;
 const THEME_STORAGE_KEY = "uiTheme";
@@ -196,11 +197,13 @@ const elements = {
     sellerDailyDashboard: document.getElementById("sellerDailyDashboard"),
     sellerDailyDate: document.getElementById("sellerDailyDate"),
     sellerDailyTotal: document.getElementById("sellerDailyTotal"),
+    sellerDailyLimit: document.getElementById("sellerDailyLimit"),
     sellerDailyAvailable: document.getElementById("sellerDailyAvailable"),
     sellerDailyProgressBar: document.getElementById("sellerDailyProgressBar"),
     sellerNextDaySummary: document.getElementById("sellerNextDaySummary"),
     sellerNextDate: document.getElementById("sellerNextDate"),
     sellerNextTotal: document.getElementById("sellerNextTotal"),
+    sellerNextLimit: document.getElementById("sellerNextLimit"),
     sellerNextAvailable: document.getElementById("sellerNextAvailable"),
     sellerNextProgressBar: document.getElementById("sellerNextProgressBar"),
     sellerDailyPending: document.getElementById("sellerDailyPending"),
@@ -258,6 +261,7 @@ const elements = {
     settingsPublicUrl: document.getElementById("settingsPublicUrl"),
     settingsCompanyName: document.getElementById("settingsCompanyName"),
     settingsAutoRefresh: document.getElementById("settingsAutoRefresh"),
+    settingsDailyLimit: document.getElementById("settingsDailyLimit"),
 };
 
 const state = {
@@ -273,6 +277,7 @@ const state = {
     historyRows: [],
     focusedActivationHistoryId: null,
     settings: null,
+    dailyActivationLimit: DEFAULT_DAILY_ACTIVATION_LIMIT,
     autoRefreshId: null,
     mechanicNotesPauseUntil: 0,
     mechanicNotesCountdownId: null,
@@ -282,6 +287,24 @@ const state = {
     pageResetInProgress: false,
     schedulePreviewRequestId: 0,
 };
+
+function normalizeDailyActivationLimit(value) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_DAILY_ACTIVATION_LIMIT;
+}
+
+function getDailyActivationLimit() {
+    return normalizeDailyActivationLimit(state.settings?.daily_activation_limit || state.dailyActivationLimit);
+}
+
+function applyDailyActivationLimit(value) {
+    const limit = normalizeDailyActivationLimit(value);
+    state.dailyActivationLimit = limit;
+    elements.sellerDailyLimit.textContent = String(limit);
+    elements.sellerNextLimit.textContent = String(limit);
+    elements.sellerDailyProgressBar?.parentElement?.setAttribute("aria-valuemax", String(limit));
+    elements.sellerNextProgressBar?.parentElement?.setAttribute("aria-valuemax", String(limit));
+}
 
 function todayString() {
     return new Date().toISOString().slice(0, 10);
@@ -637,6 +660,7 @@ async function loadSchedulePreview({ showError = false } = {}) {
     try {
         const preview = await apiFetch(`/activations/schedule-preview?${query.toString()}`);
         if (requestId !== state.schedulePreviewRequestId) return;
+        applyDailyActivationLimit(preview.daily_activation_limit);
         elements.activationDate.value = preview.activation_date;
         elements.activationTime.value = formatTime(preview.activation_time);
         setSchedulePreviewMessage(preview.scheduling_message);
@@ -752,16 +776,18 @@ async function loadSellerTable() {
 }
 
 function renderSellerDailySummary(requestedRows, requestedDate, scheduledRows = requestedRows, scheduledDate = requestedDate) {
+    const dailyLimit = getDailyActivationLimit();
     const counts = requestedRows.reduce((result, row) => {
         result[row.status] = (result[row.status] || 0) + 1;
         return result;
     }, {});
     const requestedTotal = requestedRows.filter((row) => row.status !== "Cancelado").length;
-    const available = Math.max(0, 8 - requestedTotal);
-    const progress = Math.min(100, (requestedTotal / 8) * 100);
+    const available = Math.max(0, dailyLimit - requestedTotal);
+    const progress = Math.min(100, (requestedTotal / dailyLimit) * 100);
     const progressTrack = elements.sellerDailyProgressBar?.parentElement;
     const hasNextDay = Boolean(scheduledDate && scheduledDate !== requestedDate);
 
+    applyDailyActivationLimit(dailyLimit);
     elements.sellerDailyDate.textContent = `Data solicitada: ${formatDate(requestedDate)}`;
     elements.sellerDailyTotal.textContent = String(requestedTotal);
     elements.sellerDailyAvailable.textContent = String(available);
@@ -777,8 +803,8 @@ function renderSellerDailySummary(requestedRows, requestedDate, scheduledRows = 
 
     if (hasNextDay) {
         const nextTotal = scheduledRows.filter((row) => row.status !== "Cancelado").length;
-        const nextAvailable = Math.max(0, 8 - nextTotal);
-        const nextProgress = Math.min(100, (nextTotal / 8) * 100);
+        const nextAvailable = Math.max(0, dailyLimit - nextTotal);
+        const nextProgress = Math.min(100, (nextTotal / dailyLimit) * 100);
         const nextProgressTrack = elements.sellerNextProgressBar?.parentElement;
         elements.sellerNextDate.textContent = formatDate(scheduledDate);
         elements.sellerNextTotal.textContent = String(nextTotal);
@@ -1253,6 +1279,8 @@ async function loadSettings() {
     elements.settingsPublicUrl.value = settings.public_url;
     elements.settingsCompanyName.value = settings.company_name;
     elements.settingsAutoRefresh.value = settings.auto_refresh_seconds;
+    elements.settingsDailyLimit.value = settings.daily_activation_limit;
+    applyDailyActivationLimit(settings.daily_activation_limit);
 }
 
 function updateAutoRefreshTimer() {
@@ -1344,7 +1372,11 @@ async function submitLogin(event) {
         resetSellerForm();
         elements.dashboardDate.value = todayString();
         elements.mechanicDate.value = todayString();
-        state.settings = { auto_refresh_seconds: DEFAULT_AUTO_REFRESH_SECONDS };
+        state.settings = {
+            auto_refresh_seconds: DEFAULT_AUTO_REFRESH_SECONDS,
+            daily_activation_limit: DEFAULT_DAILY_ACTIVATION_LIMIT,
+        };
+        applyDailyActivationLimit(DEFAULT_DAILY_ACTIVATION_LIMIT);
         updateAutoRefreshTimer();
         await navigateTo(response.redirect_path, { replace: true });
         showToast("Login realizado com sucesso.");
@@ -1830,9 +1862,11 @@ async function submitSettingsForm(event) {
                 public_url: elements.settingsPublicUrl.value.trim(),
                 company_name: elements.settingsCompanyName.value.trim(),
                 auto_refresh_seconds: Number(elements.settingsAutoRefresh.value),
+                daily_activation_limit: Number(elements.settingsDailyLimit.value),
             }),
         });
         state.settings = settings;
+        applyDailyActivationLimit(settings.daily_activation_limit);
         updateAutoRefreshTimer();
         showToast("Configurações salvas.");
     } catch (error) {
@@ -1970,7 +2004,11 @@ async function restoreSession() {
         renderRoleVisibility();
         elements.dashboardDate.value = todayString();
         elements.mechanicDate.value = todayString();
-        state.settings = { auto_refresh_seconds: DEFAULT_AUTO_REFRESH_SECONDS };
+        state.settings = {
+            auto_refresh_seconds: DEFAULT_AUTO_REFRESH_SECONDS,
+            daily_activation_limit: DEFAULT_DAILY_ACTIVATION_LIMIT,
+        };
+        applyDailyActivationLimit(DEFAULT_DAILY_ACTIVATION_LIMIT);
         updateAutoRefreshTimer();
         await navigateTo(normalizePath(window.location.pathname), { replace: true });
         return true;

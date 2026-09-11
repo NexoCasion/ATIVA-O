@@ -209,7 +209,7 @@
                         <p id="sellerDailyDate" class="seller-daily-date">Data solicitada: hoje</p>
                         <div class="seller-capacity">
                             <strong id="sellerDailyTotal">0</strong>
-                            <span>de 8 vagas preenchidas</span>
+                            <span>de <b id="sellerDailyLimit">8</b> vagas preenchidas</span>
                         </div>
                         <div class="seller-capacity-track" role="progressbar" aria-label="Ocupação da agenda" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0">
                             <span id="sellerDailyProgressBar"></span>
@@ -227,7 +227,7 @@
                             <p class="dialog-eyebrow">Próximo dia disponível</p>
                             <strong id="sellerNextDate" class="seller-next-date">-</strong>
                             <div class="seller-next-capacity">
-                                <span><strong id="sellerNextTotal">0</strong> de 8 preenchidas</span>
+                                <span><strong id="sellerNextTotal">0</strong> de <b id="sellerNextLimit">8</b> preenchidas</span>
                                 <span><strong id="sellerNextAvailable">8</strong> livres</span>
                             </div>
                             <div class="seller-capacity-track seller-next-track" role="progressbar" aria-label="Ocupação do próximo dia disponível" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0">
@@ -630,6 +630,10 @@
                                 Autoatualização (segundos)
                                 <input type="number" id="settingsAutoRefresh" min="5" max="300" required>
                             </label>
+                            <label>
+                                Limite diário de ativações
+                                <input type="number" id="settingsDailyLimit" min="1" max="100" required>
+                            </label>
                             <div class="form-actions full-width">
                                 <button type="submit" class="primary-button">Salvar configurações</button>
                             </div>
@@ -684,6 +688,6 @@
     </dialog>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script src="/app.js?v=20260701-1" defer></script>
+    <script src="/app.js?v=20260909-1" defer></script>
 </body>
 </html>
