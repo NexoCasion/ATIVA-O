@@ -67,6 +67,7 @@ const HISTORY_ACTION_LABELS = {
     activation_updated: "Ativa\u00e7\u00e3o editada",
     activation_cancelled: "Ativa\u00e7\u00e3o cancelada",
     activation_deleted: "Ativa\u00e7\u00e3o exclu\u00edda",
+    activation_rescheduled_by_limit_change: "Reagendada por limite diário",
     status_changed: "Status alterado",
     service_finished: "Servi\u00e7o finalizado",
     mechanic_notes_updated: "Observa\u00e7\u00e3o da oficina atualizada",
@@ -1868,7 +1869,12 @@ async function submitSettingsForm(event) {
         state.settings = settings;
         applyDailyActivationLimit(settings.daily_activation_limit);
         updateAutoRefreshTimer();
-        showToast("Configurações salvas.");
+        const adjustedCount = Number(settings.schedule_adjusted_count || 0);
+        showToast(
+            adjustedCount
+                ? `Configurações salvas. ${adjustedCount} ativações pendentes foram reagendadas.`
+                : "Configurações salvas.",
+        );
     } catch (error) {
         showToast(error.message, true);
     }

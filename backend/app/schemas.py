@@ -298,6 +298,7 @@ class SettingsResponse(BaseModel):
     company_name: str
     auto_refresh_seconds: int
     daily_activation_limit: int
+    schedule_adjusted_count: int = 0
 
 
 class SettingsUpdate(BaseTextModel):
