@@ -230,6 +230,30 @@ def test_finishing_in_progress_early_also_cascades(client, db, login):
     assert db.row(waiting)["activation_date"] == MON_07
 
 
+def test_starting_before_scheduled_day_pulls_once(client, db, login):
+    db.set_limit(1)
+    target = db.insert(MON_07)
+    first_waiting = db.insert(TUE_08)
+    second_waiting = db.insert(WED_09)
+
+    response = client.patch(
+        f"/api/activations/{target}/status",
+        json={"status": "Em andamento", "mechanic_responsible_name": "JOAO"},
+        headers=login("oficina"),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["activation_date"] == TODAY
+    assert response.json()["original_activation_date"] == MON_07
+    assert db.row(first_waiting)["activation_date"] == MON_07
+    assert db.row(second_waiting)["activation_date"] == TUE_08
+    assert "iniciada em 04/12 (era 07/12)" in db.audit("activation_moved_up_by_cascade")[0]["details"]
+
+    # Finalizar depois não cascateia de novo: ela já está em hoje.
+    assert _finish(client, login, target).status_code == 200
+    assert len(db.audit("activation_moved_up_by_cascade")) == 2
+    assert db.row(second_waiting)["activation_date"] == TUE_08
+
+
 def test_finishing_on_scheduled_day_or_extra_does_not_cascade(client, db, login):
     db.set_limit(1)
     today_row = db.insert(TODAY)

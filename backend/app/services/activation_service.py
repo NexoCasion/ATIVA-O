@@ -68,17 +68,21 @@ def _cascade_after_slot_freed(
         cascade_fill(cursor, date.fromisoformat(previous["activation_date"]), reason, current_user)
 
 
-def _release_slot_if_finished_early(
+WORK_STATUSES = ("Em andamento", "Finalizado")
+
+
+def _release_slot_if_worked_early(
     cursor: sqlite3.Cursor,
     previous: sqlite3.Row,
+    new_status: str,
     current_user: CurrentUser,
 ) -> None:
-    """Finalizar uma moto antes do dia dela equivale a puxá-la para hoje.
+    """Iniciar ou finalizar uma moto antes do dia dela equivale a puxá-la para hoje.
 
     Ela passa para hoje como extra (selo "Puxada (era dd/mm)") e a vaga que
     ocupava no dia original dispara a cascata.
     """
-    if previous["status"] == "Finalizado" or not frees_future_slot(previous):
+    if new_status not in WORK_STATUSES or not frees_future_slot(previous):
         return
     original_date = date.fromisoformat(previous["activation_date"])
     today = clock.today()
@@ -98,7 +102,8 @@ def _release_slot_if_finished_early(
     cascade_fill(
         cursor,
         original_date,
-        f"vaga liberada: ativação #{previous['id']} finalizada em {today:%d/%m} (era {original_date:%d/%m})",
+        f"vaga liberada: ativação #{previous['id']} "
+        f"{'finalizada' if new_status == 'Finalizado' else 'iniciada'} em {today:%d/%m} (era {original_date:%d/%m})",
         current_user,
     )
 
@@ -454,8 +459,8 @@ def update_activation(activation_id: int, payload: ActivationUpdate, current_use
                 current_user,
             )
             updated = fetch_activation_or_404(cursor, activation_id)
-        elif updated["status"] == "Finalizado":
-            _release_slot_if_finished_early(cursor, current, current_user)
+        elif updated["status"] in WORK_STATUSES:
+            _release_slot_if_worked_early(cursor, current, updated["status"], current_user)
             updated = fetch_activation_or_404(cursor, activation_id)
         log_event(
             cursor,
@@ -592,8 +597,8 @@ def update_status(activation_id: int, payload: StatusUpdate, current_user: Curre
                 f"vaga liberada: ativação #{activation_id} cancelada",
                 current_user,
             )
-        elif payload.status == "Finalizado":
-            _release_slot_if_finished_early(cursor, current, current_user)
+        elif payload.status in WORK_STATUSES:
+            _release_slot_if_worked_early(cursor, current, payload.status, current_user)
             updated = fetch_activation_or_404(cursor, activation_id)
         action = "service_finished" if payload.status == "Finalizado" else "status_changed"
         log_event(
