@@ -4,73 +4,29 @@ import sqlite3
 from datetime import date, timedelta
 from typing import Any
 
+from .. import clock
 from ..auth import CurrentUser
 from ..database import db_cursor
 from ..schemas import SettingsResponse, SettingsUpdate
 from ..security import iso_now
 from .audit_service import log_event
+from .capacity_service import (
+    DEFAULT_DAILY_ACTIVATION_LIMIT,
+    OCCUPIES_SLOT_SQL,
+    cascade_fill,
+    count_occupied_slots,
+    get_daily_activation_limit,
+    next_business_day,
+    safe_int,
+)
 
-DEFAULT_DAILY_ACTIVATION_LIMIT = 8
 DEFAULT_ACTIVATION_TIME = "17:00"
 
-
-def safe_int(value: str | int | None, default: int) -> int:
-    try:
-        parsed = int(value) if value is not None else default
-    except (TypeError, ValueError):
-        return default
-    return parsed if parsed > 0 else default
-
-
-def get_daily_activation_limit(cursor: sqlite3.Cursor | None = None) -> int:
-    if cursor is not None:
-        row = cursor.execute(
-            "SELECT value FROM system_settings WHERE key = 'daily_activation_limit'",
-        ).fetchone()
-        return safe_int(row["value"] if row else None, DEFAULT_DAILY_ACTIVATION_LIMIT)
-
-    with db_cursor() as settings_cursor:
-        row = settings_cursor.execute(
-            "SELECT value FROM system_settings WHERE key = 'daily_activation_limit'",
-        ).fetchone()
-    return safe_int(row["value"] if row else None, DEFAULT_DAILY_ACTIVATION_LIMIT)
-
-
-def _is_business_day(target_date: date) -> bool:
-    return target_date.weekday() < 5
-
-
-def _next_business_day(target_date: date) -> date:
-    current = target_date + timedelta(days=1)
-    while not _is_business_day(current):
-        current += timedelta(days=1)
-    return current
+__all__ = ["get_daily_activation_limit", "get_settings", "update_settings", "safe_int"]
 
 
 def _row_snapshot(row: sqlite3.Row) -> dict[str, Any]:
     return dict(row)
-
-
-def _count_scheduled_activations(
-    cursor: sqlite3.Cursor,
-    target_date: date,
-    *,
-    exclude_activation_id: int | None = None,
-) -> int:
-    query = """
-        SELECT COUNT(*) AS total
-        FROM activations
-        WHERE deleted_at IS NULL
-          AND status <> 'Cancelado'
-          AND activation_date = ?
-    """
-    params: list[Any] = [target_date.isoformat()]
-    if exclude_activation_id is not None:
-        query += " AND id <> ?"
-        params.append(exclude_activation_id)
-
-    row = cursor.execute(query, params).fetchone()
-    return int(row["total"]) if row else 0
 
 
 def _next_available_schedule_date(
@@ -80,24 +36,23 @@ def _next_available_schedule_date(
     *,
     activation_id: int,
 ) -> date:
-    candidate = _next_business_day(source_date)
-    while _count_scheduled_activations(
+    candidate = next_business_day(source_date)
+    while count_occupied_slots(
         cursor,
         candidate,
         exclude_activation_id=activation_id,
     ) >= daily_limit:
-        candidate = _next_business_day(candidate)
+        candidate = next_business_day(candidate)
     return candidate
 
 
 def _overloaded_dates(cursor: sqlite3.Cursor, daily_limit: int) -> list[str]:
-    today = date.today().isoformat()
+    today = clock.today().isoformat()
     rows = cursor.execute(
-        """
+        f"""
         SELECT activation_date, COUNT(*) AS total
         FROM activations
-        WHERE deleted_at IS NULL
-          AND status <> 'Cancelado'
+        WHERE {OCCUPIES_SLOT_SQL}
           AND activation_date >= ?
         GROUP BY activation_date
         HAVING COUNT(*) > ?
@@ -110,11 +65,10 @@ def _overloaded_dates(cursor: sqlite3.Cursor, daily_limit: int) -> list[str]:
 
 def _scheduled_rows_for_date(cursor: sqlite3.Cursor, activation_date: str) -> list[sqlite3.Row]:
     return cursor.execute(
-        """
+        f"""
         SELECT *
         FROM activations
-        WHERE deleted_at IS NULL
-          AND status <> 'Cancelado'
+        WHERE {OCCUPIES_SLOT_SQL}
           AND activation_date = ?
         ORDER BY created_at ASC, id ASC
         """,
@@ -198,7 +152,11 @@ def rebalance_activations_after_limit_change(
 
 def get_settings() -> SettingsResponse:
     with db_cursor() as cursor:
-        rows = cursor.execute("SELECT key, value FROM system_settings").fetchall()
+        return _settings_from_cursor(cursor)
+
+
+def _settings_from_cursor(cursor: sqlite3.Cursor) -> SettingsResponse:
+    rows = cursor.execute("SELECT key, value FROM system_settings").fetchall()
     data = {row["key"]: row["value"] for row in rows}
     return SettingsResponse(
         public_url=data.get("public_url", ""),
@@ -212,8 +170,9 @@ def update_settings(payload: SettingsUpdate, current_user: CurrentUser) -> Setti
     settings = payload.model_dump(exclude_none=True)
     now = iso_now()
     moved_count = 0
-    with db_cursor(commit=True) as cursor:
-        old_settings = get_settings().model_dump()
+    with db_cursor(commit=True, immediate=True) as cursor:
+        old_settings = _settings_from_cursor(cursor).model_dump()
+        old_limit = get_daily_activation_limit(cursor)
         for key, value in settings.items():
             cursor.execute(
                 """
@@ -227,11 +186,18 @@ def update_settings(payload: SettingsUpdate, current_user: CurrentUser) -> Setti
                 (key, str(value), now, current_user.username),
             )
         if "daily_activation_limit" in settings:
-            moved_count = rebalance_activations_after_limit_change(
-                cursor,
-                safe_int(settings["daily_activation_limit"], DEFAULT_DAILY_ACTIVATION_LIMIT),
-                current_user,
-            )
+            new_limit = safe_int(settings["daily_activation_limit"], DEFAULT_DAILY_ACTIVATION_LIMIT)
+            if new_limit < old_limit:
+                moved_count = rebalance_activations_after_limit_change(cursor, new_limit, current_user)
+            elif new_limit > old_limit:
+                moved_count = len(
+                    cascade_fill(
+                        cursor,
+                        next_business_day(clock.today()),
+                        f"limite diário aumentado de {old_limit} para {new_limit}",
+                        current_user,
+                    )
+                )
         log_event(
             cursor,
             entity_type="settings",

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Ativação de Motos</title>
     <link rel="icon" type="image/png" href="/assets/favicon.png?v=20260622">
-    <link rel="stylesheet" href="/styles.css?v=20260630-2">
+    <link rel="stylesheet" href="/styles.css?v=20261204-1">
 </head>
 <body data-theme="light">
     <section id="loginScreen" class="login-shell">
@@ -101,7 +101,19 @@
                     </form>
                 </div>
 
+                <div id="dashboardCapacity" class="day-capacity-line"></div>
+
                 <div id="dashboardCounters" class="counter-grid"></div>
+
+                <section id="returnRequestsCard" class="card return-requests-card">
+                    <div class="return-requests-header">
+                        <h3>Devoluções pendentes <span id="returnRequestsCount" class="count-badge">0</span></h3>
+                        <p class="helper-text">Pedidos da oficina para devolver uma moto puxada ao dia original, e motos puxadas hoje ainda não finalizadas.</p>
+                    </div>
+                    <div id="returnRequestsList" class="return-requests-list"></div>
+                    <h4 class="return-requests-subtitle">Puxadas hoje e ainda não finalizadas</h4>
+                    <div id="pulledTodayList" class="return-requests-list"></div>
+                </section>
 
                 <div class="dashboard-alerts">
                     <div class="alert-card">
@@ -338,6 +350,10 @@
                             Data
                             <input type="date" id="mechanicDate">
                         </label>
+                    </div>
+                    <div class="pull-next-bar">
+                        <button id="pullNextButton" type="button" class="primary-button">Puxar próxima ativação</button>
+                        <small class="helper-text">Traz para hoje uma moto pendente de um dia futuro, como extra (não conta no limite de hoje).</small>
                     </div>
                     <div id="mechanicSummary" class="office-stats"></div>
                 </section>
@@ -687,7 +703,28 @@
         </div>
     </dialog>
 
+    <dialog id="pullDialog" class="action-dialog pull-dialog" aria-labelledby="pullDialogTitle">
+        <div class="action-dialog-header">
+            <div>
+                <p class="dialog-eyebrow">Oficina</p>
+                <h2 id="pullDialogTitle">Puxar próxima ativação</h2>
+                <p class="helper-text">A primeira da fila já vem marcada. Escolha outra se ela não estiver pronta.</p>
+            </div>
+            <button id="closePullDialog" type="button" class="icon-button" aria-label="Fechar">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m7 7 10 10M17 7 7 17"></path></svg>
+            </button>
+        </div>
+        <form id="pullForm" class="pull-form">
+            <p id="pullOpenTodayWarning" class="pull-warning is-hidden"></p>
+            <div id="pullCandidateList" class="pull-candidate-list"></div>
+            <div class="pull-form-actions">
+                <button id="cancelPullButton" type="button" class="secondary-button">Cancelar</button>
+                <button id="confirmPullButton" type="submit" class="primary-button">Puxar para hoje</button>
+            </div>
+        </form>
+    </dialog>
+
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script src="/app.js?v=20260909-1" defer></script>
+    <script src="/app.js?v=20261204-1" defer></script>
 </body>
 </html>

@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import HTTPException, status
 
+from .. import clock
 from ..auth import CurrentUser
 from ..database import db_cursor
 from ..schemas import (
@@ -16,55 +17,55 @@ from ..schemas import (
     ActivationUpdate,
     AuditLogResponse,
     DashboardResponse,
+    DayCapacityResponse,
     MechanicNotesUpdate,
     SchedulePreviewResponse,
     StatusUpdate,
 )
 from ..security import iso_now
 from .audit_service import list_audit_logs, log_event
+from .capacity_service import (
+    capacity_for_range,
+    cascade_fill,
+    count_occupied_slots,
+    first_business_day_on_or_after,
+    frees_future_slot,
+    get_daily_activation_limit,
+    is_business_day,
+    next_business_day,
+)
 from .people_service import ensure_person
-from .settings_service import get_daily_activation_limit
 
 ALLOWED_STATUSES = ("Pendente", "Em andamento", "Finalizado", "Cancelado")
 SAME_DAY_CUTOFF = time(10, 30)
 DEFAULT_ACTIVATION_TIME = time(17, 0)
 
 
-def is_business_day(target_date: date) -> bool:
-    return target_date.weekday() < 5
+def _parse_date(value: str | None) -> date | None:
+    return date.fromisoformat(value) if value else None
 
 
-def first_business_day_on_or_after(target_date: date) -> date:
-    current = target_date
-    while not is_business_day(current):
-        current += timedelta(days=1)
-    return current
+def _parse_datetime(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
 
 
-def next_business_day(target_date: date) -> date:
-    return first_business_day_on_or_after(target_date + timedelta(days=1))
+def _finished_at_for(new_status: str, current_status: str, current_finished_at: str | None) -> str | None:
+    """finished_at é gravado quando vira Finalizado e limpo quando sai."""
+    if new_status != "Finalizado":
+        return None
+    if current_status == "Finalizado" and current_finished_at:
+        return current_finished_at
+    return iso_now()
 
 
-def count_scheduled_activations_for_day(
+def _cascade_after_slot_freed(
     cursor: sqlite3.Cursor,
-    target_date: date,
-    *,
-    exclude_activation_id: int | None = None,
-) -> int:
-    query = """
-        SELECT COUNT(*) AS total
-        FROM activations
-        WHERE deleted_at IS NULL
-          AND status <> 'Cancelado'
-          AND activation_date = ?
-    """
-    params: list[Any] = [target_date.isoformat()]
-    if exclude_activation_id is not None:
-        query += " AND id <> ?"
-        params.append(exclude_activation_id)
-
-    row = cursor.execute(query, params).fetchone()
-    return int(row["total"]) if row is not None else 0
+    previous: sqlite3.Row,
+    reason: str,
+    current_user: CurrentUser,
+) -> None:
+    if frees_future_slot(previous):
+        cascade_fill(cursor, date.fromisoformat(previous["activation_date"]), reason, current_user)
 
 
 def build_scheduling_message(
@@ -90,7 +91,7 @@ def calculate_activation_schedule(
     now: datetime | None = None,
     exclude_activation_id: int | None = None,
 ) -> SchedulePreviewResponse:
-    current_moment = now or datetime.now()
+    current_moment = now or clock.now()
     today = current_moment.date()
     requested_date = order_date or today
     candidate_date = requested_date
@@ -109,7 +110,7 @@ def calculate_activation_schedule(
         candidate_date = next_business_day(candidate_date)
         reasons.append("cadastro realizado apos 10:30")
 
-    while count_scheduled_activations_for_day(
+    while count_occupied_slots(
         cursor,
         candidate_date,
         exclude_activation_id=exclude_activation_id,
@@ -132,7 +133,12 @@ def activation_base_query() -> str:
         SELECT
             activations.*,
             seller_people.name AS seller_responsible_name,
-            mechanic_people.name AS mechanic_responsible_name
+            mechanic_people.name AS mechanic_responsible_name,
+            EXISTS (
+                SELECT 1 FROM return_requests
+                WHERE return_requests.activation_id = activations.id
+                  AND return_requests.status = 'PENDENTE'
+            ) AS has_pending_return_request
         FROM activations
         LEFT JOIN people AS seller_people
             ON seller_people.id = activations.seller_responsible_id
@@ -168,6 +174,14 @@ def row_to_activation(
         created_by=row["created_by"],
         last_changed_by=row["last_changed_by"],
         scheduling_message=scheduling_message,
+        is_extra=bool(row["is_extra"]),
+        original_activation_date=_parse_date(row["original_activation_date"]),
+        pulled_at=_parse_datetime(row["pulled_at"]),
+        returned_at=_parse_datetime(row["returned_at"]),
+        finished_at=_parse_datetime(row["finished_at"]),
+        cascade_moved_from=_parse_date(row["cascade_moved_from"]),
+        cascade_moved_at=_parse_datetime(row["cascade_moved_at"]),
+        has_pending_return_request=bool(row["has_pending_return_request"]),
     )
 
 
@@ -258,7 +272,7 @@ def create_activation(
     auto_schedule: bool = True,
 ) -> ActivationResponse:
     now = iso_now()
-    with db_cursor(commit=True) as cursor:
+    with db_cursor(commit=True, immediate=True) as cursor:
         schedule_preview = calculate_activation_schedule(cursor, payload.order_date) if auto_schedule else None
         activation_date = schedule_preview.activation_date if schedule_preview else payload.activation_date
         activation_time = schedule_preview.activation_time if schedule_preview else payload.activation_time
@@ -287,9 +301,10 @@ def create_activation(
                 created_at,
                 updated_at,
                 created_by,
-                last_changed_by
+                last_changed_by,
+                finished_at
             )
-            VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.motorcycle_model,
@@ -308,6 +323,7 @@ def create_activation(
                 now,
                 current_user.username,
                 current_user.username,
+                now if payload.status == "Finalizado" else None,
             ),
         )
         activation_id = cursor.lastrowid
@@ -333,7 +349,7 @@ def update_activation(activation_id: int, payload: ActivationUpdate, current_use
     if not update_data:
         raise HTTPException(status_code=400, detail="Nenhum campo enviado para atualização.")
 
-    with db_cursor(commit=True) as cursor:
+    with db_cursor(commit=True, immediate=True) as cursor:
         current = fetch_activation_or_404(cursor, activation_id)
         if current_user.profile == "VENDEDOR" and current["status"] == "Finalizado":
             raise HTTPException(status_code=400, detail="Ativações finalizadas não podem ser editadas.")
@@ -382,6 +398,11 @@ def update_activation(activation_id: int, payload: ActivationUpdate, current_use
             updates.append(f"{key} = ?")
             values.append(value)
 
+        new_status = update_data.get("status", current["status"])
+        if new_status != current["status"]:
+            updates.append("finished_at = ?")
+            values.append(_finished_at_for(new_status, current["status"], current["finished_at"]))
+
         updates.extend(["updated_at = ?", "last_changed_by = ?"])
         values.extend([iso_now(), current_user.username, activation_id])
         cursor.execute(
@@ -389,6 +410,15 @@ def update_activation(activation_id: int, payload: ActivationUpdate, current_use
             values,
         )
         updated = fetch_activation_or_404(cursor, activation_id)
+        if updated["status"] == "Cancelado" or updated["activation_date"] != current["activation_date"]:
+            _cascade_after_slot_freed(
+                cursor,
+                current,
+                f"vaga liberada: ativação #{activation_id} "
+                + ("cancelada" if updated["status"] == "Cancelado" else "reagendada"),
+                current_user,
+            )
+            updated = fetch_activation_or_404(cursor, activation_id)
         log_event(
             cursor,
             entity_type="activation",
@@ -407,7 +437,7 @@ def update_activation(activation_id: int, payload: ActivationUpdate, current_use
 
 
 def cancel_activation(activation_id: int, current_user: CurrentUser) -> ActivationResponse:
-    with db_cursor(commit=True) as cursor:
+    with db_cursor(commit=True, immediate=True) as cursor:
         current = fetch_activation_or_404(cursor, activation_id)
         if current["status"] == "Finalizado" and current_user.profile == "VENDEDOR":
             raise HTTPException(status_code=400, detail="Ativação finalizada não pode ser cancelada pelo vendedor.")
@@ -416,7 +446,7 @@ def cancel_activation(activation_id: int, current_user: CurrentUser) -> Activati
         cursor.execute(
             """
             UPDATE activations
-            SET status = 'Cancelado', updated_at = ?, last_changed_by = ?
+            SET status = 'Cancelado', finished_at = NULL, updated_at = ?, last_changed_by = ?
             WHERE id = ?
             """,
             (iso_now(), current_user.username, activation_id),
@@ -436,11 +466,17 @@ def cancel_activation(activation_id: int, current_user: CurrentUser) -> Activati
             new_value=activation_snapshot(updated),
             details="Ativação cancelada.",
         )
+        _cascade_after_slot_freed(
+            cursor,
+            current,
+            f"vaga liberada: ativação #{activation_id} cancelada",
+            current_user,
+        )
     return row_to_activation(updated)
 
 
 def delete_activation(activation_id: int, current_user: CurrentUser) -> None:
-    with db_cursor(commit=True) as cursor:
+    with db_cursor(commit=True, immediate=True) as cursor:
         current = fetch_activation_or_404(cursor, activation_id)
         old_snapshot = activation_snapshot(current)
         cursor.execute(
@@ -464,10 +500,16 @@ def delete_activation(activation_id: int, current_user: CurrentUser) -> None:
             old_value=old_snapshot,
             details="Registro removido logicamente.",
         )
+        _cascade_after_slot_freed(
+            cursor,
+            current,
+            f"vaga liberada: ativação #{activation_id} excluída",
+            current_user,
+        )
 
 
 def update_status(activation_id: int, payload: StatusUpdate, current_user: CurrentUser) -> ActivationResponse:
-    with db_cursor(commit=True) as cursor:
+    with db_cursor(commit=True, immediate=True) as cursor:
         current = fetch_activation_or_404(cursor, activation_id)
         old_snapshot = activation_snapshot(current)
 
@@ -490,19 +532,28 @@ def update_status(activation_id: int, payload: StatusUpdate, current_user: Curre
         cursor.execute(
             """
             UPDATE activations
-            SET status = ?, mechanic_notes = ?, mechanic_responsible_id = ?, updated_at = ?, last_changed_by = ?
+            SET status = ?, mechanic_notes = ?, mechanic_responsible_id = ?, finished_at = ?,
+                updated_at = ?, last_changed_by = ?
             WHERE id = ?
             """,
             (
                 payload.status,
                 payload.mechanic_notes,
                 mechanic_person_id,
+                _finished_at_for(payload.status, current["status"], current["finished_at"]),
                 iso_now(),
                 current_user.username,
                 activation_id,
             ),
         )
         updated = fetch_activation_or_404(cursor, activation_id)
+        if payload.status == "Cancelado":
+            _cascade_after_slot_freed(
+                cursor,
+                current,
+                f"vaga liberada: ativação #{activation_id} cancelada",
+                current_user,
+            )
         action = "service_finished" if payload.status == "Finalizado" else "status_changed"
         log_event(
             cursor,
@@ -582,9 +633,20 @@ def get_history(activation_id: int) -> list[AuditLogResponse]:
     return list_audit_logs(entity_type="activation", entity_id=activation_id, limit=200)
 
 
+def get_capacity(start_date: date, end_date: date) -> list[DayCapacityResponse]:
+    if end_date < start_date:
+        raise HTTPException(status_code=400, detail="A data final deve ser igual ou posterior à inicial.")
+    if (end_date - start_date).days > 366:
+        raise HTTPException(status_code=400, detail="Período máximo de 1 ano.")
+    with db_cursor() as cursor:
+        days = capacity_for_range(cursor, start_date, end_date)
+    return [DayCapacityResponse(**day) for day in days]
+
+
 def dashboard_for_date(target_date: date) -> DashboardResponse:
     activations = list_activations(activation_date=target_date.isoformat())
-    now = datetime.now()
+    capacity = get_capacity(target_date, target_date)[0]
+    now = clock.now()
     delayed = [
         item
         for item in activations
@@ -606,6 +668,7 @@ def dashboard_for_date(target_date: date) -> DashboardResponse:
         delayed=delayed,
         upcoming=upcoming,
         activations=activations,
+        capacity=capacity,
     )
 
 

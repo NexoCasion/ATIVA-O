@@ -243,6 +243,25 @@ GET /api/activations/{id}/history
 - O sistema guarda `created_at`, `updated_at`, `created_by` e `last_changed_by`.
 - O historico completo fica na tabela `activation_history`.
 
+## Puxar, cascata e devolucao
+
+- A regra de vagas, dias uteis e cascata fica so em `backend/app/services/capacity_service.py`.
+- Puxar/devolver ficam em `backend/app/services/pull_service.py`.
+- Moto puxada ou devolvida e "extra": nao conta no limite do dia.
+- Endpoints: `GET /api/activations/pull-candidates`, `POST /api/activations/{id}/pull`,
+  `POST /api/activations/{id}/return-request` (OFICINA), `POST /api/activations/{id}/return` e
+  `POST /api/activations/{id}/return-reject` (somente ADMIN), `GET /api/admin/return-requests`,
+  `GET /api/activations/capacity?start_date=&end_date=`.
+
+## Testes
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest tests -q
+```
+
+Os testes usam um banco temporario e nunca tocam em `data/activations.db`.
+
 ## Evolucao futura
 
 Para migrar depois para PostgreSQL ou MySQL, a API ja esta separada em:

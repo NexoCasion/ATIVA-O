@@ -68,6 +68,11 @@ const HISTORY_ACTION_LABELS = {
     activation_cancelled: "Ativa\u00e7\u00e3o cancelada",
     activation_deleted: "Ativa\u00e7\u00e3o exclu\u00edda",
     activation_rescheduled_by_limit_change: "Reagendada por limite diário",
+    activation_pulled: "Puxada para hoje pela oficina",
+    activation_moved_up_by_cascade: "Adiantada pela cascata",
+    return_requested: "Devolução pedida ao gerente",
+    activation_returned: "Devolvida ao dia original",
+    return_rejected: "Devolução recusada",
     status_changed: "Status alterado",
     service_finished: "Servi\u00e7o finalizado",
     mechanic_notes_updated: "Observa\u00e7\u00e3o da oficina atualizada",
@@ -263,6 +268,19 @@ const elements = {
     settingsCompanyName: document.getElementById("settingsCompanyName"),
     settingsAutoRefresh: document.getElementById("settingsAutoRefresh"),
     settingsDailyLimit: document.getElementById("settingsDailyLimit"),
+    pullNextButton: document.getElementById("pullNextButton"),
+    pullDialog: document.getElementById("pullDialog"),
+    closePullDialog: document.getElementById("closePullDialog"),
+    pullForm: document.getElementById("pullForm"),
+    pullOpenTodayWarning: document.getElementById("pullOpenTodayWarning"),
+    pullCandidateList: document.getElementById("pullCandidateList"),
+    cancelPullButton: document.getElementById("cancelPullButton"),
+    confirmPullButton: document.getElementById("confirmPullButton"),
+    dashboardCapacity: document.getElementById("dashboardCapacity"),
+    returnRequestsCard: document.getElementById("returnRequestsCard"),
+    returnRequestsCount: document.getElementById("returnRequestsCount"),
+    returnRequestsList: document.getElementById("returnRequestsList"),
+    pulledTodayList: document.getElementById("pulledTodayList"),
 };
 
 const state = {
@@ -287,6 +305,8 @@ const state = {
     globalResetCountdownId: null,
     pageResetInProgress: false,
     schedulePreviewRequestId: 0,
+    pendingReturnCount: 0,
+    returnOverview: null,
 };
 
 function normalizeDailyActivationLimit(value) {
@@ -350,6 +370,33 @@ function escapeHtml(value) {
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#039;");
+}
+
+function shortDate(value) {
+    if (!value) return "-";
+    return `${value.slice(8, 10)}/${value.slice(5, 7)}`;
+}
+
+function isOpenStatus(status) {
+    return status !== "Finalizado" && status !== "Cancelado";
+}
+
+// Selos de puxar / devolver / cascata. Todo texto vindo da API passa por escapeHtml.
+function activationTagsHtml(row) {
+    const tags = [];
+    if (row.pulled_at && row.original_activation_date) {
+        tags.push(`<span class="activation-tag activation-tag-pulled" title="Puxada pela oficina; não conta no limite do dia">Puxada (era ${escapeHtml(shortDate(row.original_activation_date))})</span>`);
+    }
+    if (row.returned_at && row.is_extra) {
+        tags.push('<span class="activation-tag activation-tag-returned" title="Devolvida pelo gerente ao dia original, como extra">Devolvida (extra)</span>');
+    }
+    if (row.cascade_moved_from) {
+        tags.push(`<span class="activation-tag activation-tag-advanced" title="Data adiantada pela cascata; avise o cliente da data nova">Adiantada (era ${escapeHtml(shortDate(row.cascade_moved_from))})</span>`);
+    }
+    if (row.has_pending_return_request) {
+        tags.push('<span class="activation-tag activation-tag-request">Devolução solicitada</span>');
+    }
+    return tags.join("");
 }
 
 function humanizeHistoryKey(key) {
@@ -547,6 +594,8 @@ async function apiFetch(path, options = {}) {
 function handleUnauthorized() {
     state.token = "";
     state.user = null;
+    state.pendingReturnCount = 0;
+    state.returnOverview = null;
     window.localStorage.removeItem("authToken");
     elements.sessionBadge?.removeAttribute("open");
     elements.appShell.classList.add("is-hidden");
@@ -588,6 +637,7 @@ function renderNav() {
         <button class="view-button ${state.currentRoute === item.route ? "is-active" : ""}" data-route="${item.route}" type="button">
             <span class="view-button-mark">${iconSvg(item.icon)}</span>
             <span>${item.label}</span>
+            ${item.route === "/admin" && state.pendingReturnCount > 0 ? `<span class="nav-count-badge" title="Devoluções pendentes">${state.pendingReturnCount}</span>` : ""}
         </button>
     `).join("");
 }
@@ -751,7 +801,7 @@ function renderSellerTable(rows) {
     elements.sellerTableBody.innerHTML = rows.map((row) => `
         <tr>
             <td>${row.id}</td>
-            <td>${formatDate(row.activation_date)}</td>
+            <td>${formatDate(row.activation_date)}${activationTagsHtml(row) ? `<br>${activationTagsHtml(row)}` : ""}</td>
             <td>${formatTime(row.activation_time)}</td>
             <td>${row.motorcycle_model}</td>
             <td>${row.chassis}</td>
@@ -776,14 +826,27 @@ async function loadSellerTable() {
     renderSellerTable(rows);
 }
 
-function renderSellerDailySummary(requestedRows, requestedDate, scheduledRows = requestedRows, scheduledDate = requestedDate) {
-    const dailyLimit = getDailyActivationLimit();
+// Vagas ocupadas: vem do backend (/activations/capacity), que é a única fonte da regra.
+// Sem esse dado (ex.: tela sem login), conta localmente ignorando cancelados e extras.
+function occupiedSlotsFromRows(rows) {
+    return rows.filter((row) => row.status !== "Cancelado" && !row.is_extra).length;
+}
+
+function renderSellerDailySummary(
+    requestedRows,
+    requestedDate,
+    scheduledRows = requestedRows,
+    scheduledDate = requestedDate,
+    capacityByDate = {},
+) {
+    const requestedCapacity = capacityByDate[requestedDate];
+    const dailyLimit = requestedCapacity?.limit || getDailyActivationLimit();
     const counts = requestedRows.reduce((result, row) => {
         result[row.status] = (result[row.status] || 0) + 1;
         return result;
     }, {});
-    const requestedTotal = requestedRows.filter((row) => row.status !== "Cancelado").length;
-    const available = Math.max(0, dailyLimit - requestedTotal);
+    const requestedTotal = requestedCapacity ? requestedCapacity.occupied : occupiedSlotsFromRows(requestedRows);
+    const available = requestedCapacity ? requestedCapacity.available : Math.max(0, dailyLimit - requestedTotal);
     const progress = Math.min(100, (requestedTotal / dailyLimit) * 100);
     const progressTrack = elements.sellerDailyProgressBar?.parentElement;
     const hasNextDay = Boolean(scheduledDate && scheduledDate !== requestedDate);
@@ -803,8 +866,9 @@ function renderSellerDailySummary(requestedRows, requestedDate, scheduledRows = 
     elements.sellerNextDaySummary.classList.toggle("is-hidden", !hasNextDay);
 
     if (hasNextDay) {
-        const nextTotal = scheduledRows.filter((row) => row.status !== "Cancelado").length;
-        const nextAvailable = Math.max(0, dailyLimit - nextTotal);
+        const nextCapacity = capacityByDate[scheduledDate];
+        const nextTotal = nextCapacity ? nextCapacity.occupied : occupiedSlotsFromRows(scheduledRows);
+        const nextAvailable = nextCapacity ? nextCapacity.available : Math.max(0, dailyLimit - nextTotal);
         const nextProgress = Math.min(100, (nextTotal / dailyLimit) * 100);
         const nextProgressTrack = elements.sellerNextProgressBar?.parentElement;
         elements.sellerNextDate.textContent = formatDate(scheduledDate);
@@ -821,17 +885,23 @@ async function loadSellerDailySummary(
 ) {
     const normalizedRequestedDate = requestedDate || todayString();
     const normalizedScheduledDate = scheduledDate || normalizedRequestedDate;
-    const dates = [...new Set([normalizedRequestedDate, normalizedScheduledDate])];
-    const responses = await Promise.all(dates.map(async (dateValue) => {
-        const query = new URLSearchParams({ activation_date: dateValue });
-        return [dateValue, await apiFetch(`/activations?${query.toString()}`)];
-    }));
+    const dates = [...new Set([normalizedRequestedDate, normalizedScheduledDate])].sort();
+    const capacityQuery = new URLSearchParams({ start_date: dates[0], end_date: dates[dates.length - 1] });
+    const [responses, capacityDays] = await Promise.all([
+        Promise.all(dates.map(async (dateValue) => {
+            const query = new URLSearchParams({ activation_date: dateValue });
+            return [dateValue, await apiFetch(`/activations?${query.toString()}`)];
+        })),
+        apiFetch(`/activations/capacity?${capacityQuery.toString()}`).catch(() => []),
+    ]);
     const rowsByDate = Object.fromEntries(responses);
+    const capacityByDate = Object.fromEntries(capacityDays.map((day) => [day.date, day]));
     renderSellerDailySummary(
         rowsByDate[normalizedRequestedDate] || [],
         normalizedRequestedDate,
         rowsByDate[normalizedScheduledDate] || [],
         normalizedScheduledDate,
+        capacityByDate,
     );
 }
 
@@ -886,7 +956,11 @@ function renderDashboardBoard(rows, delayedIds, upcomingIds) {
 
 async function loadDashboard() {
     const query = new URLSearchParams({ target_date: elements.dashboardDate.value });
-    const data = await apiFetch(`/dashboard?${query.toString()}`);
+    const [data] = await Promise.all([
+        apiFetch(`/dashboard?${query.toString()}`),
+        loadReturnRequests().catch(() => null),
+    ]);
+    renderDashboardCapacity(data.capacity);
     renderCounters(data.counts);
     renderChipList(elements.delayedList, data.delayed, "Nenhuma ativação atrasada.");
     renderChipList(elements.upcomingList, data.upcoming, "Nenhuma ativação próxima.");
@@ -948,6 +1022,21 @@ function renderMechanicCard(row) {
             </button>
         `);
     }
+    if (row.pulled_at && isOpenStatus(row.status)) {
+        if (state.user?.profile === "ADMIN") {
+            quickActions.push(`
+                <button type="button" class="mechanic-action-button mechanic-action-return" data-return-direct="true" data-id="${row.id}">
+                    Devolver ao dia original (${escapeHtml(shortDate(row.original_activation_date))})
+                </button>
+            `);
+        } else if (!row.has_pending_return_request) {
+            quickActions.push(`
+                <button type="button" class="mechanic-action-button mechanic-action-return" data-return-request="true" data-id="${row.id}">
+                    Pedir devolução ao gerente
+                </button>
+            `);
+        }
+    }
 
     const footerMarkup = `
         <div class="mechanic-status-editor">
@@ -981,6 +1070,7 @@ function renderMechanicCard(row) {
                 <div>
                     <span class="mechanic-order-tag">Chegada #${row.id}</span>
                     <strong>${row.motorcycle_model}</strong>
+                    ${activationTagsHtml(row) ? `<div class="mechanic-card-tags">${activationTagsHtml(row)}</div>` : ""}
                 </div>
                 <span class="status-pill ${statusClassName(row.status)}">${row.status}</span>
             </div>
@@ -1294,6 +1384,9 @@ function updateAutoRefreshTimer() {
         try {
             if (state.currentRoute === "/admin") {
                 await loadDashboard();
+            } else if (state.user.profile === "ADMIN") {
+                // Mantém o contador de devoluções pendentes do menu atualizado em qualquer tela.
+                await loadReturnRequests();
             }
             if (state.currentRoute === "/vendedor") {
                 await Promise.all([loadSellerTable(), loadSellerDailySummary()]);
@@ -1498,7 +1591,203 @@ async function handleSellerTableClick(event) {
     }
 }
 
+async function reloadAfterScheduleChange() {
+    await Promise.all([
+        loadMechanicList().catch(() => null),
+        state.user.profile === "ADMIN" ? loadDashboard().catch(() => null) : Promise.resolve(),
+        state.user.profile === "ADMIN" ? loadReturnRequests().catch(() => null) : Promise.resolve(),
+        state.user.profile !== "OFICINA" ? loadSellerTable().catch(() => null) : Promise.resolve(),
+    ]);
+}
+
+async function requestReturnToManager(activationId) {
+    const row = state.mechanicRows.find((item) => item.id === activationId);
+    const reason = window.prompt(
+        `Pedir ao gerente a devolução da moto #${activationId}${row ? ` (${row.motorcycle_model})` : ""} para o dia original.\n\nMotivo (obrigatório, ex.: faltou peça):`,
+    );
+    if (reason === null) return;
+    if (!reason.trim()) {
+        throw new Error("Informe o motivo do pedido de devolução.");
+    }
+    const response = await apiFetch(`/activations/${activationId}/return-request`, {
+        method: "POST",
+        body: JSON.stringify({ reason: reason.trim() }),
+    });
+    if (response.status === "RECUSADA") {
+        showToast(`Pedido recusado automaticamente: ${response.decision_reason}.`, true);
+    } else {
+        showToast("Pedido de devolução enviado ao gerente.");
+    }
+    await reloadAfterScheduleChange();
+}
+
+async function returnToOriginalDay(activationId) {
+    const row = [...state.mechanicRows, ...(state.returnOverview?.pulled_today_open || []),
+        ...(state.returnOverview?.pending || []).map((item) => item.activation).filter(Boolean)]
+        .find((item) => item.id === activationId);
+    const originalDate = row?.original_activation_date ? formatDate(row.original_activation_date) : "o dia original";
+    if (!window.confirm(`Devolver a moto #${activationId} para ${originalDate} como extra?\n\nAs motos que já desceram na cascata continuam nas datas novas.`)) {
+        return;
+    }
+    await apiFetch(`/activations/${activationId}/return`, { method: "POST", body: JSON.stringify({}) });
+    showToast(`Moto #${activationId} devolvida para ${originalDate}.`);
+    await reloadAfterScheduleChange();
+}
+
+async function rejectReturnRequest(activationId) {
+    const reason = window.prompt(`Recusar a devolução da moto #${activationId}. Ela continua hoje.\n\nMotivo (obrigatório):`);
+    if (reason === null) return;
+    if (!reason.trim()) {
+        throw new Error("Informe o motivo da recusa.");
+    }
+    await apiFetch(`/activations/${activationId}/return-reject`, {
+        method: "POST",
+        body: JSON.stringify({ reason: reason.trim() }),
+    });
+    showToast("Devolução recusada. A moto continua hoje.");
+    await reloadAfterScheduleChange();
+}
+
+async function handleReturnButtons(event) {
+    const button = event.target.closest("button[data-return-request], button[data-return-direct], button[data-return-approve], button[data-return-reject]");
+    if (!button) return false;
+    const id = Number(button.dataset.id);
+    button.disabled = true;
+    try {
+        if (button.dataset.returnRequest) await requestReturnToManager(id);
+        else if (button.dataset.returnDirect || button.dataset.returnApprove) await returnToOriginalDay(id);
+        else if (button.dataset.returnReject) await rejectReturnRequest(id);
+    } catch (error) {
+        showToast(error.message, true);
+    } finally {
+        if (button.isConnected) button.disabled = false;
+    }
+    return true;
+}
+
+// --- Puxar próxima ativação -------------------------------------------------
+
+async function openPullDialog() {
+    elements.pullCandidateList.innerHTML = '<div class="empty-state">Carregando a fila...</div>';
+    elements.pullOpenTodayWarning.classList.add("is-hidden");
+    elements.confirmPullButton.disabled = true;
+    if (!elements.pullDialog.open) elements.pullDialog.showModal();
+    try {
+        const data = await apiFetch("/activations/pull-candidates?limit=10");
+        if (data.open_today_count > 0) {
+            const plural = data.open_today_count === 1 ? "moto de hoje" : "motos de hoje";
+            elements.pullOpenTodayWarning.textContent = `Ainda há ${data.open_today_count} ${plural} em aberto. Puxar mesmo assim?`;
+            elements.pullOpenTodayWarning.classList.remove("is-hidden");
+        }
+        if (!data.candidates.length) {
+            elements.pullCandidateList.innerHTML = '<div class="empty-state">Nenhuma moto pendente agendada para os próximos dias.</div>';
+            return;
+        }
+        elements.pullCandidateList.innerHTML = data.candidates.map((row, index) => `
+            <label class="pull-candidate">
+                <input type="radio" name="pullCandidate" value="${row.id}" ${index === 0 ? "checked" : ""}>
+                <strong>${escapeHtml(row.motorcycle_model)} · ${escapeHtml(row.chassis)}</strong>
+                <small>#${row.id} · agendada para ${formatDate(row.activation_date)} · cliente ${escapeHtml(row.client_name)} · vendedor ${escapeHtml(row.seller_responsible_name)}</small>
+            </label>
+        `).join("");
+        elements.confirmPullButton.disabled = false;
+    } catch (error) {
+        elements.pullCandidateList.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
+    }
+}
+
+function closePullDialog() {
+    if (elements.pullDialog.open) elements.pullDialog.close();
+}
+
+async function submitPull(event) {
+    event.preventDefault();
+    const selected = elements.pullForm.querySelector('input[name="pullCandidate"]:checked');
+    if (!selected) {
+        showToast("Escolha uma moto da lista.", true);
+        return;
+    }
+    elements.confirmPullButton.disabled = true;
+    try {
+        const pulled = await apiFetch(`/activations/${selected.value}/pull`, { method: "POST" });
+        closePullDialog();
+        elements.mechanicDate.value = pulled.activation_date;
+        showToast(`Moto #${pulled.id} puxada para hoje (era ${shortDate(pulled.original_activation_date)}).`);
+        await reloadAfterScheduleChange();
+    } catch (error) {
+        showToast(error.message, true);
+    } finally {
+        elements.confirmPullButton.disabled = false;
+    }
+}
+
+// --- Devoluções pendentes (painel do admin) ---------------------------------
+
+function renderReturnRequests(data) {
+    elements.returnRequestsCount.textContent = String(data.pending_count);
+    elements.returnRequestsCount.classList.toggle("has-items", data.pending_count > 0);
+
+    elements.returnRequestsList.innerHTML = data.pending.length
+        ? data.pending.map((request) => {
+            const row = request.activation || {};
+            return `
+                <article class="return-request-item">
+                    <div>
+                        <strong>#${request.activation_id} ${escapeHtml(row.motorcycle_model || "")} · ${escapeHtml(row.chassis || "")}</strong>
+                        <p>Pedido por ${escapeHtml(request.requested_by)} às ${formatDateTime(request.created_at)} · motivo: ${escapeHtml(request.reason)}</p>
+                        <p>Volta para ${formatDate(row.original_activation_date)} como extra.</p>
+                    </div>
+                    <div class="return-request-actions">
+                        <button type="button" class="primary-button" data-return-approve="true" data-id="${request.activation_id}">Aprovar</button>
+                        <button type="button" class="secondary-button" data-return-reject="true" data-id="${request.activation_id}">Recusar</button>
+                    </div>
+                </article>
+            `;
+        }).join("")
+        : '<div class="empty-state-small">Nenhum pedido de devolução pendente.</div>';
+
+    elements.pulledTodayList.innerHTML = data.pulled_today_open.length
+        ? data.pulled_today_open.map((row) => `
+            <article class="return-request-item">
+                <div>
+                    <strong>#${row.id} ${escapeHtml(row.motorcycle_model)} · ${escapeHtml(row.chassis)}</strong>
+                    <p>${escapeHtml(row.status)} · puxada às ${formatDateTime(row.pulled_at)} · era ${formatDate(row.original_activation_date)}${row.has_pending_return_request ? " · devolução solicitada" : ""}</p>
+                </div>
+                ${row.has_pending_return_request ? "" : `
+                    <div class="return-request-actions">
+                        <button type="button" class="secondary-button" data-return-direct="true" data-id="${row.id}">Devolver</button>
+                    </div>
+                `}
+            </article>
+        `).join("")
+        : '<div class="empty-state-small">Nenhuma moto puxada hoje em aberto.</div>';
+}
+
+async function loadReturnRequests() {
+    if (state.user?.profile !== "ADMIN") return;
+    const data = await apiFetch("/admin/return-requests");
+    state.returnOverview = data;
+    const countChanged = state.pendingReturnCount !== data.pending_count;
+    state.pendingReturnCount = data.pending_count;
+    if (countChanged) renderNav();
+    renderReturnRequests(data);
+}
+
+function renderDashboardCapacity(capacity) {
+    if (!capacity) {
+        elements.dashboardCapacity.innerHTML = "";
+        return;
+    }
+    const total = capacity.occupied + capacity.extras;
+    elements.dashboardCapacity.innerHTML = `
+        <span>Vagas do dia: <strong>${capacity.occupied}/${capacity.limit}</strong></span>
+        ${capacity.extras ? `<span>+${capacity.extras} extra${capacity.extras > 1 ? "s" : ""}</span>` : ""}
+        ${capacity.over_limit ? `<span class="day-capacity-alert">Acima do limite (${total}/${capacity.limit})</span>` : ""}
+    `;
+}
+
 async function handleMechanicAction(event) {
+    if (await handleReturnButtons(event)) return;
     const button = event.target.closest("button[data-status-action], button[data-status-save], button[data-notes-save]");
     if (!button) return;
     try {
@@ -1954,6 +2243,14 @@ function bindEvents() {
         }
     });
     elements.mechanicList.addEventListener("click", handleMechanicAction);
+    elements.pullNextButton.addEventListener("click", openPullDialog);
+    elements.pullForm.addEventListener("submit", submitPull);
+    elements.cancelPullButton.addEventListener("click", closePullDialog);
+    elements.closePullDialog.addEventListener("click", closePullDialog);
+    elements.pullDialog.addEventListener("click", (event) => {
+        if (event.target === elements.pullDialog) closePullDialog();
+    });
+    elements.returnRequestsCard.addEventListener("click", handleReturnButtons);
     elements.mechanicList.addEventListener("focusin", handleMechanicNotesFocus);
     elements.mechanicList.addEventListener("input", handleMechanicNotesInput);
     elements.userForm.addEventListener("submit", submitUserForm);

@@ -1892,3 +1892,220 @@ td .row-actions button:disabled {
         transition: none !important;
     }
 }
+
+/* --- Puxar / devolver / cascata (Prioridade 1) --------------------------- */
+
+.activation-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 2px 4px 2px 0;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-strong);
+    color: var(--text);
+    font-size: 0.72rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.activation-tag-pulled {
+    border-color: rgba(214, 0, 28, 0.35);
+    background: var(--primary-soft);
+    color: var(--primary);
+}
+
+.activation-tag-advanced {
+    border-color: rgba(25, 135, 84, 0.35);
+    background: rgba(25, 135, 84, 0.1);
+    color: var(--success);
+}
+
+.activation-tag-returned,
+.activation-tag-request {
+    border-color: rgba(255, 193, 7, 0.5);
+    background: rgba(255, 193, 7, 0.14);
+    color: var(--warning-text);
+}
+
+.mechanic-card-tags {
+    display: flex;
+    flex-wrap: wrap;
+}
+
+.mechanic-action-return {
+    background: transparent;
+    border-color: var(--warning-text);
+    color: var(--warning-text);
+}
+
+.pull-next-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+}
+
+.pull-dialog {
+    width: min(620px, calc(100% - 32px));
+}
+
+.pull-form {
+    display: grid;
+    gap: 14px;
+    padding: 18px 22px 22px;
+}
+
+.pull-warning {
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid rgba(255, 193, 7, 0.5);
+    border-radius: 12px;
+    background: rgba(255, 193, 7, 0.14);
+    color: var(--warning-text);
+    font-weight: 700;
+}
+
+.pull-candidate-list {
+    display: grid;
+    gap: 8px;
+    max-height: min(55vh, 420px);
+    overflow-y: auto;
+}
+
+.pull-candidate {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px 12px;
+    align-items: center;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-soft);
+    cursor: pointer;
+}
+
+.pull-candidate:has(input:checked) {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+}
+
+.pull-candidate input {
+    grid-row: span 2;
+}
+
+.pull-candidate small {
+    color: var(--muted);
+}
+
+.pull-form-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.day-capacity-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+    color: var(--muted);
+    font-weight: 700;
+}
+
+.day-capacity-line strong {
+    color: var(--text);
+}
+
+.day-capacity-alert {
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: rgba(220, 53, 69, 0.12);
+    color: var(--danger);
+}
+
+.return-requests-card {
+    display: grid;
+    gap: 10px;
+    margin: 0 0 18px;
+}
+
+.return-requests-header h3 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+
+.return-requests-header p {
+    margin: 4px 0 0;
+}
+
+.return-requests-subtitle {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.return-requests-list {
+    display: grid;
+    gap: 8px;
+}
+
+.return-request-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-soft);
+}
+
+.return-request-item p {
+    margin: 2px 0 0;
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.return-request-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.count-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--surface-strong);
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 800;
+}
+
+.count-badge.has-items,
+.nav-count-badge {
+    background: var(--primary);
+    color: #ffffff;
+}
+
+.nav-count-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    margin-left: 4px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 800;
+}

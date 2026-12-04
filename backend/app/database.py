@@ -28,10 +28,19 @@ def get_connection() -> sqlite3.Connection:
 
 
 @contextmanager
-def db_cursor(commit: bool = False) -> Iterator[sqlite3.Cursor]:
+def db_cursor(commit: bool = False, *, immediate: bool = False) -> Iterator[sqlite3.Cursor]:
+    """Abre conexão e cursor.
+
+    immediate=True abre a transação com BEGIN IMMEDIATE: pega a trava de escrita
+    antes de ler, para que duas operações que mexem em vagas (criar, editar,
+    puxar, devolver, cancelar, excluir, mudar limite) nunca leiam a mesma vaga
+    livre ao mesmo tempo.
+    """
     connection = get_connection()
     cursor = connection.cursor()
     try:
+        if immediate:
+            cursor.execute("BEGIN IMMEDIATE")
         yield cursor
         if commit:
             connection.commit()
@@ -154,6 +163,38 @@ def _migrate_existing_activations(connection: sqlite3.Connection) -> None:
     if "seller" not in activation_columns:
         connection.execute("ALTER TABLE activations ADD COLUMN seller TEXT NOT NULL DEFAULT ''")
 
+    # Puxar / devolver / cascata.
+    new_columns = {
+        "original_activation_date": "TEXT",
+        "pulled_at": "TEXT",
+        "is_extra": "INTEGER NOT NULL DEFAULT 0",
+        "finished_at": "TEXT",
+        "cascade_moved_from": "TEXT",
+        "cascade_moved_at": "TEXT",
+        "returned_at": "TEXT",
+    }
+    for column_name, column_type in new_columns.items():
+        if column_name not in activation_columns:
+            connection.execute(f"ALTER TABLE activations ADD COLUMN {column_name} {column_type}")
+
+    if "finished_at" not in activation_columns:
+        connection.execute(
+            """
+            UPDATE activations
+            SET finished_at = COALESCE(
+                (
+                    SELECT MAX(audit_logs.performed_at)
+                    FROM audit_logs
+                    WHERE audit_logs.entity_type = 'activation'
+                      AND audit_logs.entity_id = activations.id
+                      AND audit_logs.action = 'service_finished'
+                ),
+                updated_at
+            )
+            WHERE status = 'Finalizado' AND finished_at IS NULL
+            """
+        )
+
     rows = connection.execute(
         """
         SELECT id, seller, seller_responsible_id
@@ -180,6 +221,9 @@ def _migrate_existing_activations(connection: sqlite3.Connection) -> None:
     )
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_activations_mechanic_responsible_id ON activations (mechanic_responsible_id)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_activations_queue ON activations (status, activation_date, created_at, id)"
     )
 
 

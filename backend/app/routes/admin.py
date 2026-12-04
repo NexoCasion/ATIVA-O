@@ -8,9 +8,10 @@ from fastapi import APIRouter, Depends, Query, Response, status as http_status
 
 from ..auth import CurrentUser, require_roles
 from ..config import BACKUP_DIR, DATABASE_PATH
-from ..schemas import AuditLogResponse, BackupResponse, PasswordChangeRequest, PersonResponse, PersonUpdate, SettingsResponse, SettingsUpdate, UserCreate, UserResponse, UserUpdate
+from ..schemas import AuditLogResponse, BackupResponse, PasswordChangeRequest, PersonResponse, PersonUpdate, ReturnRequestsOverview, SettingsResponse, SettingsUpdate, UserCreate, UserResponse, UserUpdate
 from ..services.audit_service import list_audit_logs, log_event
 from ..services.people_service import list_people, update_person
+from ..services.pull_service import return_requests_overview
 from ..services.settings_service import get_settings, update_settings
 from ..services.user_service import change_password, create_user, delete_user, list_users, update_user
 from ..database import db_cursor
@@ -97,6 +98,13 @@ def audit_history_endpoint(
         end_date=end_date,
         limit=300,
     )
+
+
+@router.get("/admin/return-requests", response_model=ReturnRequestsOverview)
+def return_requests_endpoint(
+    current_user: CurrentUser = Depends(require_roles("ADMIN")),
+) -> ReturnRequestsOverview:
+    return return_requests_overview()
 
 
 @router.post("/admin/backup", response_model=BackupResponse)

@@ -262,6 +262,68 @@ class ActivationResponse(BaseModel):
     created_by: str
     last_changed_by: str
     scheduling_message: str | None = None
+    # Puxar / devolver / cascata
+    is_extra: bool = False
+    original_activation_date: date | None = None
+    pulled_at: datetime | None = None
+    returned_at: datetime | None = None
+    finished_at: datetime | None = None
+    cascade_moved_from: date | None = None
+    cascade_moved_at: datetime | None = None
+    has_pending_return_request: bool = False
+
+
+class PullCandidatesResponse(BaseModel):
+    open_today_count: int
+    candidates: list[ActivationResponse]
+
+
+class DayCapacityResponse(BaseModel):
+    date: date
+    limit: int
+    occupied: int
+    extras: int
+    available: int
+    over_limit: bool
+
+
+class ReturnReasonRequest(BaseTextModel):
+    reason: str = Field(..., min_length=1, max_length=500)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def normalize_reason(cls, value: str | None) -> str:
+        return cls.clean_text(value)
+
+
+class ReturnDecisionRequest(BaseTextModel):
+    reason: str | None = Field(default=None, max_length=500)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def normalize_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return cls.clean_text(value) or None
+
+
+class ReturnRequestResponse(BaseModel):
+    id: int
+    activation_id: int
+    requested_by: str
+    reason: str
+    status: Literal["PENDENTE", "APROVADA", "RECUSADA"]
+    decided_by: str | None
+    decided_at: datetime | None
+    decision_reason: str | None
+    created_at: datetime
+    activation: ActivationResponse | None = None
+
+
+class ReturnRequestsOverview(BaseModel):
+    pending_count: int
+    pending: list[ReturnRequestResponse]
+    pulled_today_open: list[ActivationResponse]
 
 
 class AuditLogResponse(BaseModel):
@@ -287,6 +349,7 @@ class DashboardResponse(BaseModel):
     delayed: list[ActivationResponse]
     upcoming: list[ActivationResponse]
     activations: list[ActivationResponse]
+    capacity: DayCapacityResponse | None = None
 
 
 class BackupResponse(BaseModel):

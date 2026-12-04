@@ -50,6 +50,14 @@ CREATE TABLE IF NOT EXISTS activations (
     last_changed_by TEXT NOT NULL,
     deleted_at TEXT,
     deleted_by TEXT,
+    -- Puxar / devolver / cascata (Prioridade 1 do DIAGNOSTICO.md)
+    original_activation_date TEXT,
+    pulled_at TEXT,
+    is_extra INTEGER NOT NULL DEFAULT 0,
+    finished_at TEXT,
+    cascade_moved_from TEXT,
+    cascade_moved_at TEXT,
+    returned_at TEXT,
     FOREIGN KEY (seller_responsible_id) REFERENCES people (id),
     FOREIGN KEY (mechanic_responsible_id) REFERENCES people (id)
 );
@@ -113,3 +121,19 @@ CREATE TABLE IF NOT EXISTS activation_history (
 );
 
 CREATE INDEX IF NOT EXISTS idx_activation_history_activation_id ON activation_history (activation_id);
+
+CREATE TABLE IF NOT EXISTS return_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    activation_id INTEGER NOT NULL,
+    requested_by TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDENTE' CHECK (status IN ('PENDENTE', 'APROVADA', 'RECUSADA')),
+    decided_by TEXT,
+    decided_at TEXT,
+    decision_reason TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (activation_id) REFERENCES activations (id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_return_requests_status ON return_requests (status);
+CREATE INDEX IF NOT EXISTS idx_return_requests_activation_id ON return_requests (activation_id);
