@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Ativação de Motos</title>
     <link rel="icon" type="image/png" href="/assets/favicon.png?v=20260622">
-    <link rel="stylesheet" href="/styles.css?v=20261204-1">
+    <link rel="stylesheet" href="/styles.css?v=20261204-2">
 </head>
 <body data-theme="light">
     <section id="loginScreen" class="login-shell">
@@ -571,19 +571,47 @@
                 <div class="section-header">
                     <div>
                         <h2>Ferramentas do administrador</h2>
-                        <p>Exportação, backup manual e configurações básicas do sistema.</p>
+                        <p>Agenda e limite diário, relatórios, backup e configurações do sistema.</p>
                     </div>
                 </div>
 
-                <div class="two-column-grid">
-                    <section class="card">
+                <div class="two-column-grid tools-grid">
+                    <section class="card tools-card">
                         <div class="card-header">
                             <div>
-                                <h3>Exportar relatórios</h3>
-                                <p>Filtre por vendedor, mecânico, período, status, chassi e cliente.</p>
+                                <h3>Agenda e limite diário</h3>
+                                <p>Quantas motos entram na agenda por dia útil. Motos puxadas pela oficina e devolvidas pelo gerente são extras e não contam.</p>
                             </div>
                         </div>
-                        <form id="exportForm" class="filter-grid filter-grid-wide">
+                        <form id="limitForm" class="limit-form">
+                            <label>
+                                Limite diário de ativações
+                                <input type="number" id="settingsDailyLimit" min="1" max="100" required>
+                            </label>
+                            <button type="submit" class="primary-button">Salvar limite</button>
+                        </form>
+                        <p id="limitChangeHint" class="limit-hint">
+                            <strong>Aumentar:</strong> motos pendentes dos dias seguintes são adiantadas automaticamente (cascata), nunca para hoje.<br>
+                            <strong>Diminuir:</strong> as pendentes que passarem do novo limite são reagendadas para o próximo dia com vaga.
+                        </p>
+                        <h4 class="tools-subtitle">Próximos dias úteis</h4>
+                        <div id="toolsCapacity" class="capacity-days"></div>
+                    </section>
+
+                    <section class="card tools-card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Exportar relatório (CSV)</h3>
+                                <p>Inclui puxadas, extras, adiantadas pela cascata e data de finalização.</p>
+                            </div>
+                        </div>
+                        <div class="quick-periods" role="group" aria-label="Períodos rápidos">
+                            <button type="button" class="chip-button" data-export-period="today">Hoje</button>
+                            <button type="button" class="chip-button" data-export-period="week">Esta semana</button>
+                            <button type="button" class="chip-button" data-export-period="month">Este mês</button>
+                            <button type="button" class="chip-button" data-export-period="last-month">Mês passado</button>
+                        </div>
+                        <form id="exportForm" class="filter-grid">
                             <label>
                                 Data inicial
                                 <input type="date" id="exportStartDate">
@@ -618,37 +646,46 @@
                                     <option value="Cancelado">Cancelado</option>
                                 </select>
                             </label>
-                            <div class="filter-actions">
-                                <button type="submit" class="secondary-button">Exportar CSV</button>
+                            <div class="form-actions full-width">
+                                <button type="submit" class="primary-button">Exportar CSV</button>
+                                <button type="reset" class="secondary-button">Limpar filtros</button>
                             </div>
                         </form>
                     </section>
 
-                    <section class="card">
+                    <section class="card tools-card">
                         <div class="card-header">
                             <div>
-                                <h3>Backup e configurações</h3>
-                                <p>Backup local manual e ajustes operacionais.</p>
+                                <h3>Backup do banco</h3>
+                                <p>Cópia segura do banco, feita mesmo com o sistema em uso. Os arquivos ficam na pasta <code>backups/</code> do servidor.</p>
+                            </div>
+                            <button id="backupButton" type="button" class="primary-button">Gerar backup agora</button>
+                        </div>
+                        <p id="backupResult" class="helper-text"></p>
+                        <h4 class="tools-subtitle">Backups recentes</h4>
+                        <div id="backupList" class="backup-list"></div>
+                    </section>
+
+                    <section class="card tools-card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Configurações do sistema</h3>
+                                <p>Endereço de acesso, nome exibido e frequência de atualização das telas.</p>
                             </div>
                         </div>
-                        <button id="backupButton" type="button" class="secondary-button">Gerar backup manual</button>
-                        <p id="backupResult" class="helper-text"></p>
-                        <form id="settingsForm" class="form-grid spaced-top">
+                        <form id="settingsForm" class="form-grid">
                             <label class="full-width">
-                                URL pública
+                                URL de acesso
                                 <input type="text" id="settingsPublicUrl" required>
+                                <small class="helper-text">Endereço que os usuários abrem no navegador. Hoje o sistema responde em <code id="settingsCurrentOrigin"></code>.</small>
                             </label>
                             <label class="full-width">
                                 Nome da empresa
                                 <input type="text" id="settingsCompanyName" required>
                             </label>
                             <label>
-                                Autoatualização (segundos)
+                                Autoatualização das telas (segundos)
                                 <input type="number" id="settingsAutoRefresh" min="5" max="300" required>
-                            </label>
-                            <label>
-                                Limite diário de ativações
-                                <input type="number" id="settingsDailyLimit" min="1" max="100" required>
                             </label>
                             <div class="form-actions full-width">
                                 <button type="submit" class="primary-button">Salvar configurações</button>
@@ -725,6 +762,6 @@
     </dialog>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script src="/app.js?v=20261204-1" defer></script>
+    <script src="/app.js?v=20261204-2" defer></script>
 </body>
 </html>

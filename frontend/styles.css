@@ -2097,6 +2097,182 @@ td .row-actions button:disabled {
     color: #ffffff;
 }
 
+/* --- Ferramentas -------------------------------------------------------- */
+
+.card > .card-header {
+    margin-bottom: 18px;
+}
+
+.card-header code,
+.helper-text code {
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--surface-strong);
+    font-size: 0.85em;
+}
+
+.tools-card {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.tools-card > .card-header {
+    margin-bottom: 4px;
+}
+
+.card-header > button {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.tools-subtitle {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.limit-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+}
+
+.limit-form label {
+    flex: 1 1 200px;
+}
+
+.limit-hint {
+    margin: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-soft);
+    color: var(--muted);
+    font-size: 0.88rem;
+    line-height: 1.5;
+}
+
+.limit-hint strong {
+    color: var(--text);
+}
+
+.capacity-days {
+    display: grid;
+    gap: 8px;
+}
+
+.capacity-day {
+    display: grid;
+    grid-template-columns: 120px 1fr 92px;
+    align-items: center;
+    gap: 12px;
+    font-size: 0.88rem;
+}
+
+.capacity-day-label {
+    font-weight: 700;
+}
+
+.capacity-day-bar {
+    position: relative;
+    height: 8px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--surface-strong);
+}
+
+.capacity-day-bar > span {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 999px;
+    background: var(--success);
+}
+
+.capacity-day.is-full .capacity-day-bar > span {
+    background: var(--warning);
+}
+
+.capacity-day.is-over .capacity-day-bar > span {
+    background: var(--danger);
+}
+
+.capacity-day-value {
+    text-align: right;
+    font-weight: 800;
+}
+
+.capacity-day-value small {
+    color: var(--muted);
+    font-weight: 700;
+}
+
+.quick-periods {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.chip-button {
+    padding: 6px 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-soft);
+    color: var(--text);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 700;
+}
+
+.chip-button:hover,
+.chip-button.is-active {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+    color: var(--primary);
+}
+
+.backup-list {
+    display: grid;
+    gap: 6px;
+}
+
+.backup-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 14px;
+    align-items: center;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-soft);
+    color: var(--muted);
+    font-size: 0.84rem;
+}
+
+.backup-item-name {
+    overflow: hidden;
+    color: var(--text);
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+    .capacity-day {
+        grid-template-columns: 96px 1fr 72px;
+    }
+
+    .backup-item {
+        grid-template-columns: 1fr;
+        gap: 2px;
+    }
+}
+
 .nav-count-badge {
     display: inline-flex;
     align-items: center;

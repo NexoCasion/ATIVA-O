@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-import shutil
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query, Response, status as http_status
 
+from .. import database as database_module
 from ..auth import CurrentUser, require_roles
-from ..config import BACKUP_DIR, DATABASE_PATH
-from ..schemas import AuditLogResponse, BackupResponse, PasswordChangeRequest, PersonResponse, PersonUpdate, ReturnRequestsOverview, SettingsResponse, SettingsUpdate, UserCreate, UserResponse, UserUpdate
+from ..config import BACKUP_DIR
+from ..schemas import AuditLogResponse, BackupFileResponse, BackupResponse, PasswordChangeRequest, PersonResponse, PersonUpdate, ReturnRequestsOverview, SettingsResponse, SettingsUpdate, UserCreate, UserResponse, UserUpdate
 from ..services.audit_service import list_audit_logs, log_event
 from ..services.people_service import list_people, update_person
 from ..services.pull_service import return_requests_overview
@@ -107,6 +108,26 @@ def return_requests_endpoint(
     return return_requests_overview()
 
 
+def _backup_file_info(path: Path) -> BackupFileResponse:
+    stat = path.stat()
+    return BackupFileResponse(
+        file_name=path.name,
+        size_bytes=stat.st_size,
+        created_at=datetime.fromtimestamp(stat.st_mtime).replace(microsecond=0),
+    )
+
+
+@router.get("/admin/backups", response_model=list[BackupFileResponse])
+def list_backups_endpoint(
+    limit: int = Query(default=10, ge=1, le=50),
+    current_user: CurrentUser = Depends(require_roles("ADMIN")),
+) -> list[BackupFileResponse]:
+    if not BACKUP_DIR.exists():
+        return []
+    files = sorted(BACKUP_DIR.glob("*.db"), key=lambda item: item.stat().st_mtime, reverse=True)
+    return [_backup_file_info(path) for path in files[:limit]]
+
+
 @router.post("/admin/backup", response_model=BackupResponse)
 def backup_endpoint(
     current_user: CurrentUser = Depends(require_roles("ADMIN")),
@@ -114,7 +135,16 @@ def backup_endpoint(
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     destination = BACKUP_DIR / f"activations-backup-{timestamp}.db"
-    shutil.copy2(DATABASE_PATH, destination)
+    # API de backup do SQLite: cópia consistente mesmo com o sistema gravando
+    # (copiar o arquivo direto podia gerar backup corrompido).
+    source = sqlite3.connect(database_module.DATABASE_PATH)
+    target = sqlite3.connect(destination)
+    try:
+        source.backup(target)
+    finally:
+        target.close()
+        source.close()
+    info = _backup_file_info(destination)
     with db_cursor(commit=True) as cursor:
         log_event(
             cursor,
@@ -122,10 +152,15 @@ def backup_endpoint(
             action="backup_created",
             performed_by_user_id=current_user.id,
             performed_by_login=current_user.username,
-            new_value={"backup_path": str(destination)},
+            new_value={"backup_path": str(destination), "size_bytes": info.size_bytes},
             details="Backup manual criado.",
         )
-    return BackupResponse(backup_path=str(destination))
+    return BackupResponse(
+        backup_path=str(destination),
+        file_name=info.file_name,
+        size_bytes=info.size_bytes,
+        created_at=info.created_at,
+    )
 
 
 @router.get("/admin/settings", response_model=SettingsResponse)

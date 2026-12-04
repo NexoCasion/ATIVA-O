@@ -83,6 +83,7 @@ const HISTORY_ACTION_LABELS = {
     person_created: "Respons\u00e1vel criado",
     person_updated: "Respons\u00e1vel editado",
     settings_updated: "Configura\u00e7\u00f5es alteradas",
+    backup_created: "Backup criado",
     login_success: "Login realizado",
     logout: "Logout realizado",
 };
@@ -105,6 +106,13 @@ const HISTORY_FIELD_ORDER = [
     "created_at",
     "updated_at",
     "last_changed_by",
+    "is_extra",
+    "original_activation_date",
+    "pulled_at",
+    "returned_at",
+    "cascade_moved_from",
+    "cascade_moved_at",
+    "finished_at",
     "seller_responsible_id",
     "mechanic_responsible_id",
 ];
@@ -130,6 +138,25 @@ const HISTORY_FIELD_LABELS = {
     created_by: "Usu\u00e1rio do cadastro",
     last_changed_by: "\u00daltimo usu\u00e1rio",
     scheduling_message: "Mensagem de agendamento",
+    is_extra: "Extra (fora do limite)",
+    original_activation_date: "Data original (antes de puxar)",
+    pulled_at: "Puxada em",
+    returned_at: "Devolvida em",
+    finished_at: "Finalizada em",
+    cascade_moved_from: "Adiantada de",
+    cascade_moved_at: "Adiantada em",
+    has_pending_return_request: "Devolução pendente",
+    reason: "Motivo",
+    return_request_id: "Pedido de devolução",
+    approved_by: "Aprovado por",
+    automatic: "Automático",
+    daily_activation_limit: "Limite diário",
+    auto_refresh_seconds: "Autoatualização (s)",
+    public_url: "URL de acesso",
+    company_name: "Nome da empresa",
+    schedule_adjusted_count: "Ativações ajustadas",
+    backup_path: "Arquivo de backup",
+    size_bytes: "Tamanho (bytes)",
     name: "Nome",
     username: "Login",
     profile: "Perfil",
@@ -268,6 +295,11 @@ const elements = {
     settingsCompanyName: document.getElementById("settingsCompanyName"),
     settingsAutoRefresh: document.getElementById("settingsAutoRefresh"),
     settingsDailyLimit: document.getElementById("settingsDailyLimit"),
+    settingsCurrentOrigin: document.getElementById("settingsCurrentOrigin"),
+    limitForm: document.getElementById("limitForm"),
+    toolsCapacity: document.getElementById("toolsCapacity"),
+    backupList: document.getElementById("backupList"),
+    exportPeriodButtons: document.querySelectorAll("[data-export-period]"),
     pullNextButton: document.getElementById("pullNextButton"),
     pullDialog: document.getElementById("pullDialog"),
     closePullDialog: document.getElementById("closePullDialog"),
@@ -1371,7 +1403,89 @@ async function loadSettings() {
     elements.settingsCompanyName.value = settings.company_name;
     elements.settingsAutoRefresh.value = settings.auto_refresh_seconds;
     elements.settingsDailyLimit.value = settings.daily_activation_limit;
+    elements.settingsCurrentOrigin.textContent = window.location.origin;
     applyDailyActivationLimit(settings.daily_activation_limit);
+}
+
+// --- Ferramentas: agenda dos próximos dias, backups e períodos de exportação ---
+
+const WEEKDAY_SHORT = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+
+function localDateFromIso(value) {
+    return new Date(`${value}T00:00:00`);
+}
+
+async function loadToolsCapacity() {
+    const query = new URLSearchParams({ start_date: relativeLocalDateString(0), end_date: relativeLocalDateString(14) });
+    const days = (await apiFetch(`/activations/capacity?${query.toString()}`))
+        .filter((day) => {
+            const weekday = localDateFromIso(day.date).getDay();
+            return weekday !== 0 && weekday !== 6;
+        })
+        .slice(0, 7);
+    elements.toolsCapacity.innerHTML = days.map((day) => {
+        const percent = Math.min(100, Math.round((day.occupied / day.limit) * 100));
+        const isToday = day.date === relativeLocalDateString(0);
+        return `
+            <div class="capacity-day ${day.over_limit ? "is-over" : ""} ${day.available === 0 ? "is-full" : ""}">
+                <span class="capacity-day-label">${WEEKDAY_SHORT[localDateFromIso(day.date).getDay()]} ${shortDate(day.date)}${isToday ? " · hoje" : ""}</span>
+                <span class="capacity-day-bar" role="img" aria-label="${day.occupied} de ${day.limit} vagas ocupadas"><span style="width:${percent}%"></span></span>
+                <span class="capacity-day-value">${day.occupied}/${day.limit}${day.extras ? ` <small>+${day.extras} extra</small>` : ""}</span>
+            </div>
+        `;
+    }).join("") || '<div class="empty-state-small">Sem dados de agenda.</div>';
+}
+
+function formatFileSize(bytes) {
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+async function loadBackups() {
+    const files = await apiFetch("/admin/backups?limit=6");
+    elements.backupList.innerHTML = files.length
+        ? files.map((file) => `
+            <div class="backup-item">
+                <span class="backup-item-name">${escapeHtml(file.file_name)}</span>
+                <span>${formatDateTime(file.created_at)}</span>
+                <span>${formatFileSize(file.size_bytes)}</span>
+            </div>
+        `).join("")
+        : '<div class="empty-state-small">Nenhum backup encontrado na pasta backups/.</div>';
+}
+
+async function loadToolsData() {
+    await loadSettings();
+    await Promise.all([
+        loadToolsCapacity().catch(() => {
+            elements.toolsCapacity.innerHTML = '<div class="empty-state-small">Não foi possível carregar a agenda.</div>';
+        }),
+        loadBackups().catch(() => {
+            elements.backupList.innerHTML = '<div class="empty-state-small">Não foi possível listar os backups.</div>';
+        }),
+    ]);
+}
+
+function applyExportPeriod(period) {
+    const today = new Date();
+    const iso = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    let start = new Date(today);
+    let end = new Date(today);
+    if (period === "week") {
+        const offset = (today.getDay() + 6) % 7; // segunda-feira como início
+        start.setDate(today.getDate() - offset);
+        end = new Date(start);
+        end.setDate(start.getDate() + 6);
+    } else if (period === "month") {
+        start = new Date(today.getFullYear(), today.getMonth(), 1);
+        end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    } else if (period === "last-month") {
+        start = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+        end = new Date(today.getFullYear(), today.getMonth(), 0);
+    }
+    elements.exportStartDate.value = iso(start);
+    elements.exportEndDate.value = iso(end);
+    elements.exportPeriodButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.exportPeriod === period));
 }
 
 function updateAutoRefreshTimer() {
@@ -1432,7 +1546,7 @@ async function loadRouteData(route) {
         return;
     }
     if (route === "/admin/ferramentas") {
-        await loadSettings();
+        await loadToolsData();
     }
 }
 
@@ -2134,36 +2248,74 @@ async function submitExportForm(event) {
 }
 
 async function handleBackup() {
+    elements.backupButton.disabled = true;
     try {
         const result = await apiFetch("/admin/backup", { method: "POST" });
-        elements.backupResult.textContent = `Backup criado em: ${result.backup_path}`;
-        showToast("Backup manual criado.");
+        elements.backupResult.textContent = `Backup criado: ${result.file_name} (${formatFileSize(result.size_bytes)}).`;
+        showToast("Backup criado.");
+        await loadBackups().catch(() => null);
+    } catch (error) {
+        showToast(error.message, true);
+    } finally {
+        elements.backupButton.disabled = false;
+    }
+}
+
+async function saveSettings(dailyLimit) {
+    const settings = await apiFetch("/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+            public_url: elements.settingsPublicUrl.value.trim(),
+            company_name: elements.settingsCompanyName.value.trim(),
+            auto_refresh_seconds: Number(elements.settingsAutoRefresh.value),
+            daily_activation_limit: dailyLimit,
+        }),
+    });
+    state.settings = settings;
+    elements.settingsDailyLimit.value = settings.daily_activation_limit;
+    applyDailyActivationLimit(settings.daily_activation_limit);
+    updateAutoRefreshTimer();
+    return settings;
+}
+
+// Salva endereço, nome e autoatualização sem mexer no limite diário.
+async function submitSettingsForm(event) {
+    event.preventDefault();
+    try {
+        await saveSettings(getDailyActivationLimit());
+        showToast("Configurações salvas.");
     } catch (error) {
         showToast(error.message, true);
     }
 }
 
-async function submitSettingsForm(event) {
+async function submitLimitForm(event) {
     event.preventDefault();
+    const currentLimit = getDailyActivationLimit();
+    const newLimit = Number(elements.settingsDailyLimit.value);
+    if (!Number.isInteger(newLimit) || newLimit < 1 || newLimit > 100) {
+        showToast("Informe um limite entre 1 e 100.", true);
+        return;
+    }
+    if (newLimit === currentLimit) {
+        showToast(`O limite já é ${currentLimit}.`);
+        return;
+    }
+    const effect = newLimit > currentLimit
+        ? "As motos pendentes dos próximos dias serão adiantadas para preencher as vagas novas (nunca para hoje)."
+        : "As motos pendentes que passarem do novo limite serão reagendadas para o próximo dia com vaga.";
+    if (!window.confirm(`Mudar o limite diário de ${currentLimit} para ${newLimit}?\n\n${effect}`)) {
+        elements.settingsDailyLimit.value = currentLimit;
+        return;
+    }
     try {
-        const settings = await apiFetch("/admin/settings", {
-            method: "PUT",
-            body: JSON.stringify({
-                public_url: elements.settingsPublicUrl.value.trim(),
-                company_name: elements.settingsCompanyName.value.trim(),
-                auto_refresh_seconds: Number(elements.settingsAutoRefresh.value),
-                daily_activation_limit: Number(elements.settingsDailyLimit.value),
-            }),
-        });
-        state.settings = settings;
-        applyDailyActivationLimit(settings.daily_activation_limit);
-        updateAutoRefreshTimer();
-        const adjustedCount = Number(settings.schedule_adjusted_count || 0);
-        showToast(
-            adjustedCount
-                ? `Configurações salvas. ${adjustedCount} ativações pendentes foram reagendadas.`
-                : "Configurações salvas.",
-        );
+        const settings = await saveSettings(newLimit);
+        const adjusted = Number(settings.schedule_adjusted_count || 0);
+        const verb = newLimit > currentLimit ? "adiantadas" : "reagendadas";
+        showToast(adjusted
+            ? `Limite alterado para ${newLimit}. ${adjusted} ativações pendentes foram ${verb}.`
+            : `Limite alterado para ${newLimit}. Nenhuma ativação precisou mudar de data.`);
+        await loadToolsCapacity().catch(() => null);
     } catch (error) {
         showToast(error.message, true);
     }
@@ -2286,6 +2438,13 @@ function bindEvents() {
     elements.exportForm.addEventListener("submit", submitExportForm);
     elements.backupButton.addEventListener("click", handleBackup);
     elements.settingsForm.addEventListener("submit", submitSettingsForm);
+    elements.limitForm.addEventListener("submit", submitLimitForm);
+    elements.exportPeriodButtons.forEach((button) => {
+        button.addEventListener("click", () => applyExportPeriod(button.dataset.exportPeriod));
+    });
+    elements.exportForm.addEventListener("reset", () => {
+        elements.exportPeriodButtons.forEach((button) => button.classList.remove("is-active"));
+    });
     window.addEventListener("popstate", async () => {
         if (!state.user) return;
         try {

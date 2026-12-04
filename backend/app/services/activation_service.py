@@ -693,6 +693,10 @@ def export_activations_csv(**filters: Any) -> str:
             "Observacoes Mecanico",
             "Criado Em",
             "Atualizado Em",
+            "Finalizado Em",
+            "Extra",
+            "Puxada De",
+            "Adiantada De",
         ]
     )
     for row in rows:
@@ -713,6 +717,10 @@ def export_activations_csv(**filters: Any) -> str:
                 row.mechanic_notes,
                 row.created_at.isoformat(sep=" "),
                 row.updated_at.isoformat(sep=" "),
+                row.finished_at.isoformat(sep=" ") if row.finished_at else "",
+                "Sim" if row.is_extra else "Nao",
+                row.original_activation_date.isoformat() if row.original_activation_date and row.pulled_at else "",
+                row.cascade_moved_from.isoformat() if row.cascade_moved_from else "",
             ]
         )
     return buffer.getvalue()
