@@ -190,6 +190,69 @@ def test_capacity_endpoint_reports_extras_and_over_limit(client, db, login):
     }
 
 
+# --- Finalizar antes do dia ----------------------------------------------------
+
+
+def _finish(client, login, activation_id, profile="oficina"):
+    return client.patch(
+        f"/api/activations/{activation_id}/status",
+        json={"status": "Finalizado", "mechanic_responsible_name": "JOAO"},
+        headers=login(profile),
+    )
+
+
+def test_finishing_before_scheduled_day_frees_slot_and_cascades(client, db, login):
+    db.set_limit(2)
+    day07 = db.fill(MON_07, 2)
+    day08 = db.fill(TUE_08, 2)
+
+    response = _finish(client, login, day07[0])
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "Finalizado"
+    assert body["activation_date"] == TODAY
+    assert body["original_activation_date"] == MON_07
+    assert body["is_extra"] is True
+
+    assert db.row(day08[0])["activation_date"] == MON_07
+    assert db.occupied(MON_07) == 2
+    assert db.occupied(TUE_08) == 1
+    logs = db.audit("activation_moved_up_by_cascade")
+    assert [log["entity_id"] for log in logs] == [day08[0]]
+    assert "finalizada em 04/12 (era 07/12)" in logs[0]["details"]
+
+
+def test_finishing_in_progress_early_also_cascades(client, db, login):
+    db.set_limit(1)
+    started = db.insert(MON_07, status="Em andamento")
+    waiting = db.insert(TUE_08)
+    assert _finish(client, login, started).status_code == 200
+    assert db.row(waiting)["activation_date"] == MON_07
+
+
+def test_finishing_on_scheduled_day_or_extra_does_not_cascade(client, db, login):
+    db.set_limit(1)
+    today_row = db.insert(TODAY)
+    extra = db.insert(MON_07, is_extra=1)
+    waiting = db.insert(TUE_08)
+    assert _finish(client, login, today_row).status_code == 200
+    assert _finish(client, login, extra).status_code == 200
+    assert db.row(today_row)["activation_date"] == TODAY
+    assert db.row(extra)["activation_date"] == MON_07
+    assert db.row(waiting)["activation_date"] == TUE_08
+    assert db.audit("activation_moved_up_by_cascade") == []
+
+
+def test_admin_edit_to_finished_before_day_cascades(client, db, login):
+    db.set_limit(1)
+    target = db.insert(MON_07)
+    waiting = db.insert(TUE_08)
+    response = client.put(f"/api/activations/{target}", json={"status": "Finalizado"}, headers=login("admin"))
+    assert response.status_code == 200, response.text
+    assert db.row(target)["activation_date"] == TODAY
+    assert db.row(waiting)["activation_date"] == MON_07
+
+
 # --- Devolver ----------------------------------------------------------------
 
 

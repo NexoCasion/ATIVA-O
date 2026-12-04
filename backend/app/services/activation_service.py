@@ -68,6 +68,41 @@ def _cascade_after_slot_freed(
         cascade_fill(cursor, date.fromisoformat(previous["activation_date"]), reason, current_user)
 
 
+def _release_slot_if_finished_early(
+    cursor: sqlite3.Cursor,
+    previous: sqlite3.Row,
+    current_user: CurrentUser,
+) -> None:
+    """Finalizar uma moto antes do dia dela equivale a puxá-la para hoje.
+
+    Ela passa para hoje como extra (selo "Puxada (era dd/mm)") e a vaga que
+    ocupava no dia original dispara a cascata.
+    """
+    if previous["status"] == "Finalizado" or not frees_future_slot(previous):
+        return
+    original_date = date.fromisoformat(previous["activation_date"])
+    today = clock.today()
+    cursor.execute(
+        """
+        UPDATE activations
+        SET activation_date = ?, original_activation_date = ?, pulled_at = ?, returned_at = NULL, is_extra = 1
+        WHERE id = ?
+        """,
+        (
+            today.isoformat(),
+            original_date.isoformat(),
+            clock.now().isoformat(timespec="seconds"),
+            previous["id"],
+        ),
+    )
+    cascade_fill(
+        cursor,
+        original_date,
+        f"vaga liberada: ativação #{previous['id']} finalizada em {today:%d/%m} (era {original_date:%d/%m})",
+        current_user,
+    )
+
+
 def build_scheduling_message(
     scheduled_date: date,
     reasons: list[str],
@@ -419,6 +454,9 @@ def update_activation(activation_id: int, payload: ActivationUpdate, current_use
                 current_user,
             )
             updated = fetch_activation_or_404(cursor, activation_id)
+        elif updated["status"] == "Finalizado":
+            _release_slot_if_finished_early(cursor, current, current_user)
+            updated = fetch_activation_or_404(cursor, activation_id)
         log_event(
             cursor,
             entity_type="activation",
@@ -554,6 +592,9 @@ def update_status(activation_id: int, payload: StatusUpdate, current_user: Curre
                 f"vaga liberada: ativação #{activation_id} cancelada",
                 current_user,
             )
+        elif payload.status == "Finalizado":
+            _release_slot_if_finished_early(cursor, current, current_user)
+            updated = fetch_activation_or_404(cursor, activation_id)
         action = "service_finished" if payload.status == "Finalizado" else "status_changed"
         log_event(
             cursor,

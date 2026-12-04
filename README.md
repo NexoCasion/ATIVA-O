@@ -248,6 +248,8 @@ GET /api/activations/{id}/history
 - A regra de vagas, dias uteis e cascata fica so em `backend/app/services/capacity_service.py`.
 - Puxar/devolver ficam em `backend/app/services/pull_service.py`.
 - Moto puxada ou devolvida e "extra": nao conta no limite do dia.
+- Disparam a cascata: puxar, cancelar ou excluir moto de dia futuro, aumentar o limite e
+  finalizar uma moto antes do dia dela (ela passa para hoje como extra, com selo "Puxada").
 - Endpoints: `GET /api/activations/pull-candidates`, `POST /api/activations/{id}/pull`,
   `POST /api/activations/{id}/return-request` (OFICINA), `POST /api/activations/{id}/return` e
   `POST /api/activations/{id}/return-reject` (somente ADMIN), `GET /api/admin/return-requests`,
